@@ -17,6 +17,7 @@
 #                 can connect and look (connection details are printed)
 #   SKIP_BUILD=1  reuse WORK_DIR's existing build/install (needs WORK_DIR)
 #   JOBS          make parallelism (default: nproc)
+#   PYTHON_OVERRIDE  python3 to try first for the tests (must import Xlib)
 #
 # Needs: the build dependencies in debian/control, plus tightvncserver,
 # xfwm4, dbus-x11, xauth, python3-xlib.
@@ -60,6 +61,16 @@ trap cleanup EXIT
 
 command -v Xtightvnc >/dev/null || die "Xtightvnc not installed"
 
+# The tests need python3-xlib. A PATH python3 (e.g. a conda env) may lack it,
+# so use the first candidate that can import Xlib; fail before building if none can.
+PYTHON=""
+for cand in "${PYTHON_OVERRIDE:-}" python3 /usr/bin/python3; do
+    [ -n "$cand" ] && command -v "$cand" >/dev/null || continue
+    if "$cand" -c 'import Xlib' 2>/dev/null; then PYTHON=$cand; break; fi
+done
+[ -n "$PYTHON" ] || die "no python3 with Xlib found (install python3-xlib, or set PYTHON_OVERRIDE)"
+echo "tests will use $PYTHON"
+
 if [ "$SKIP_BUILD" != 1 ]; then
     step "Copying tracked source to $BUILD_SRC"
     rm -rf "$BUILD_SRC" "$PREFIX"
@@ -97,7 +108,7 @@ step "Running tests"
 set +e
 DISPLAY=":$TEST_DISPLAY" VNC_PANEL="$BUILD_SRC/vnc-panel.sh" \
     SESSION_LOG="$TEST_HOME/run/session.log" \
-    python3 -I "$SRC_DIR/tests/vnc/test_panel.py"
+    "$PYTHON" -I "$SRC_DIR/tests/vnc/test_panel.py"
 rc=$?
 set -e
 
