@@ -4,3 +4,9 @@
 
 override_dh_auto_configure:
 	./autogen.sh --prefix=/usr --sysconfdir=/etc --libdir=/usr/lib/x86_64-linux-gnu --disable-static
+
+# libtool .la files are not allowed in Debian packages (policy 10.2); they
+# also pull in build-tree paths when libtool relinks during install.
+override_dh_auto_install:
+	dh_auto_install
+	find debian/xfce4-panel -name '*.la' -delete
