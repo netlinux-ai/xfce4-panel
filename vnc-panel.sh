@@ -95,9 +95,18 @@ status() {
 }
 
 session_exec() {
-    local pid env_file
-    pid=$(pgrep -u "$(id -u)" -x xfce4-panel | head -n1)
-    [ -n "$pid" ] || { echo "panel is not running" >&2; exit 1; }
+    # Pick the panel that belongs to THIS session (same HOME and DISPLAY).
+    # Never fall back to "the first xfce4-panel": that is the user's own
+    # desktop, and its D-Bus bus would receive the test's xfconf writes.
+    local pid="" p env_file penv
+    for p in $(pgrep -u "$(id -u)" -x xfce4-panel); do
+        penv=$(tr '\0' '\n' < "/proc/$p/environ" 2>/dev/null) || continue
+        if grep -qx "HOME=$TEST_HOME" <<< "$penv" && grep -qx "DISPLAY=:$DISPLAY_NUM" <<< "$penv"; then
+            pid=$p
+            break
+        fi
+    done
+    [ -n "$pid" ] || { echo "no xfce4-panel for this test session (HOME=$TEST_HOME DISPLAY=:$DISPLAY_NUM)" >&2; exit 1; }
     env_file=/proc/$pid/environ
     exec env -i \
         HOME="$TEST_HOME" PATH="$PANEL_PREFIX/bin:$PATH" LD_LIBRARY_PATH="$PANEL_PREFIX/lib" \
