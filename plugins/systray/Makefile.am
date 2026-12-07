@@ -58,6 +58,7 @@ libsystray_la_CFLAGS = \
 libsystray_la_LDFLAGS = \
 	-avoid-version \
 	-module \
+	-no-relink \
 	-no-undefined \
 	-export-symbols-regex '^xfce_panel_module_(preinit|init|construct)' \
 	$(PLATFORM_LDFLAGS)
