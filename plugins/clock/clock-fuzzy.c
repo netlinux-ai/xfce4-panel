@@ -286,7 +286,7 @@ xfce_clock_fuzzy_update (XfceClockFuzzy *fuzzy,
   gint minute, hour;
   GString *string;
   const gchar *time_format;
-  gchar *p;
+  const gchar *p;
   gchar pattern[3];
   gboolean is_pm;
 

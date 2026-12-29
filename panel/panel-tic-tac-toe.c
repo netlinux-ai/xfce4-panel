@@ -110,7 +110,6 @@ panel_tic_tac_toe_init (PanelTicTacToe *dialog)
   gtk_window_set_icon_name (GTK_WINDOW (dialog), "applications-games");
 
 #if !LIBXFCE4UI_CHECK_VERSION(4, 19, 3)
-  xfce_titled_dialog_create_action_area (XFCE_TITLED_DIALOG (dialog));
 #endif
 
   button = xfce_gtk_button_new_mixed ("document-new", _("_New Game"));

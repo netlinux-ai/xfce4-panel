@@ -156,7 +156,7 @@ xfce_panel_pixbuf_from_source_at_size_and_scale (const gchar *source,
                                                  gint scale)
 {
   GdkPixbuf *pixbuf = NULL;
-  gchar *p;
+  const gchar *p;
   gchar *name;
   gchar *filename;
   gint src_w, src_h;
