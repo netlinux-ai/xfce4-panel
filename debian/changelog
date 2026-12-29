@@ -1,3 +1,13 @@
+xfce4-panel (4.20.7-1netlinux1) unstable; urgency=medium
+
+  * NetLinux build of Ubuntu's 4.20.7-1.
+  * pager: rename workspaces with a middle click, names kept across sessions.
+  * pager: show the workspace name on hover without delay; no window
+    dragging inside the switcher.
+  * Panel Preferences: autohide delay and slow-hide multiplier.
+
+ -- Graham Sutherland <graham@netlinux.co.uk>  Tue, 29 Dec 2026 17:52:57 +0000
+
 xfce4-panel (4.20.7-1) unstable; urgency=medium
 
   [ Pino Toscano ]
