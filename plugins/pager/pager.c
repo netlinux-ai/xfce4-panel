@@ -136,7 +136,22 @@ struct _PagerPlugin
   /* synchronize plugin with master plugin which manages workspace layout */
   guint sync_idle_id;
   gboolean sync_wait;
+
+#ifdef ENABLE_X11
+  /* renaming workspaces from the switcher */
+  GtkWidget *rename_window;
+  guint restore_names_id;
+
+  /* name label shown while the pointer is over a cell */
+  GtkWidget *name_window;
+  GtkWidget *name_label;
+
+  /* cell in which the left button went down */
+  gint pressed_workspace;
+#endif
 };
+
+#define NAMES_PROPERTY "/workspace-names"
 
 enum
 {
@@ -481,6 +496,425 @@ pager_plugin_scroll_event (GtkWidget *widget,
 
 
 #ifdef ENABLE_X11
+/*
+ * Names given through the switcher are kept in xfconf, one entry per workspace
+ * ("" for workspaces which were never renamed), because the root window
+ * property does not survive the end of the X session.
+ */
+static XfconfChannel *
+pager_plugin_names_channel (PagerPlugin *plugin)
+{
+  return xfconf_channel_new_with_property_base (
+    XFCE_PANEL_CHANNEL_NAME, xfce_panel_plugin_get_property_base (XFCE_PANEL_PLUGIN (plugin)));
+}
+
+
+
+/* Write all names at once: wnck_workspace_change_name() builds the list from
+ * cached names, so consecutive calls would overwrite each other. */
+static void
+pager_plugin_write_names (GPtrArray *names)
+{
+  GString *data = g_string_new (NULL);
+
+  for (guint i = 0; i < names->len; i++)
+    g_string_append_len (data, g_ptr_array_index (names, i),
+                         strlen (g_ptr_array_index (names, i)) + 1);
+
+  gdk_property_change (gdk_get_default_root_window (),
+                       gdk_atom_intern_static_string ("_NET_DESKTOP_NAMES"),
+                       gdk_atom_intern_static_string ("UTF8_STRING"),
+                       8, GDK_PROP_MODE_REPLACE, (const guchar *) data->str, data->len);
+  g_string_free (data, TRUE);
+}
+
+
+
+static GPtrArray *
+pager_plugin_current_names (PagerPlugin *plugin)
+{
+  WnckScreen *screen = wnck_handle_get_default_screen (plugin->wnck_handle);
+  GPtrArray *names = g_ptr_array_new_with_free_func (g_free);
+
+  for (gint i = 0; i < wnck_screen_get_workspace_count (screen); i++)
+    {
+      WnckWorkspace *workspace = wnck_screen_get_workspace (screen, i);
+      g_ptr_array_add (names, g_strdup (workspace != NULL ? wnck_workspace_get_name (workspace) : ""));
+    }
+
+  return names;
+}
+
+
+
+static gboolean
+pager_plugin_restore_names (gpointer data)
+{
+  PagerPlugin *plugin = data;
+  XfconfChannel *channel = pager_plugin_names_channel (plugin);
+  gchar **saved = xfconf_channel_get_string_list (channel, NAMES_PROPERTY);
+
+  if (saved != NULL)
+    {
+      GPtrArray *names = pager_plugin_current_names (plugin);
+
+      for (guint i = 0; i < names->len && saved[i] != NULL; i++)
+        if (*saved[i] != '\0')
+          {
+            g_free (g_ptr_array_index (names, i));
+            g_ptr_array_index (names, i) = g_strdup (saved[i]);
+          }
+
+      if (names->len > 0)
+        pager_plugin_write_names (names);
+
+      g_ptr_array_free (names, TRUE);
+      g_strfreev (saved);
+    }
+
+  g_object_unref (channel);
+  plugin->restore_names_id = 0;
+
+  return G_SOURCE_REMOVE;
+}
+
+
+
+static void
+pager_plugin_rename (PagerPlugin *plugin,
+                     guint number,
+                     const gchar *text)
+{
+  XfconfChannel *channel;
+  GPtrArray *names, *store;
+  gchar **saved;
+  gchar *name = g_strstrip (g_strdup (text));
+
+  names = pager_plugin_current_names (plugin);
+  if (number >= names->len)
+    {
+      g_ptr_array_free (names, TRUE);
+      g_free (name);
+      return;
+    }
+
+  g_free (g_ptr_array_index (names, number));
+  g_ptr_array_index (names, number) =
+    *name != '\0' ? g_strdup (name) : g_strdup_printf (_("Workspace %d"), number + 1);
+  pager_plugin_write_names (names);
+
+  /* update the saved list, keeping entries of workspaces that do not currently exist */
+  channel = pager_plugin_names_channel (plugin);
+  saved = xfconf_channel_get_string_list (channel, NAMES_PROPERTY);
+  store = g_ptr_array_new ();
+  for (guint i = 0; i < MAX (names->len, saved != NULL ? g_strv_length (saved) : 0); i++)
+    {
+      if (i == number)
+        g_ptr_array_add (store, name);
+      else if (saved != NULL && i < g_strv_length (saved))
+        g_ptr_array_add (store, saved[i]);
+      else
+        g_ptr_array_add (store, (gpointer) "");
+    }
+  g_ptr_array_add (store, NULL);
+  xfconf_channel_set_string_list (channel, NAMES_PROPERTY, (const gchar *const *) store->pdata);
+
+  g_ptr_array_free (store, TRUE);
+  g_ptr_array_free (names, TRUE);
+  g_strfreev (saved);
+  g_object_unref (channel);
+  g_free (name);
+}
+
+
+
+static void
+pager_plugin_rename_activate (GtkEntry *entry,
+                              PagerPlugin *plugin)
+{
+  guint number = GPOINTER_TO_UINT (g_object_get_data (G_OBJECT (entry), "workspace-number"));
+
+  pager_plugin_rename (plugin, number, gtk_entry_get_text (entry));
+  gtk_widget_destroy (plugin->rename_window);
+}
+
+
+
+static gboolean
+pager_plugin_rename_key_press (GtkWidget *window,
+                               GdkEventKey *event)
+{
+  if (event->keyval != GDK_KEY_Escape)
+    return FALSE;
+
+  gtk_widget_destroy (window);
+  return TRUE;
+}
+
+
+
+static gboolean
+pager_plugin_rename_focus_out (GtkWidget *window)
+{
+  gtk_widget_destroy (window);
+  return FALSE;
+}
+
+
+
+static void
+pager_plugin_rename_destroyed (GtkWidget *window,
+                               PagerPlugin *plugin)
+{
+  plugin->rename_window = NULL;
+  xfce_panel_plugin_block_autohide (XFCE_PANEL_PLUGIN (plugin), FALSE);
+}
+
+
+
+/* index of the workspace cell under the pointer, laid out as libwnck does */
+static gint
+pager_plugin_workspace_at (PagerPlugin *plugin,
+                           gdouble x,
+                           gdouble y)
+{
+  WnckScreen *screen = wnck_handle_get_default_screen (plugin->wnck_handle);
+  gint n = wnck_screen_get_workspace_count (screen);
+  gint rows = MAX (1, pager_plugin_get_master_plugin (plugin) != NULL
+                        ? ((PagerPlugin *) pager_plugin_get_master_plugin (plugin))->rows : plugin->rows);
+  gint per_row = (n + rows - 1) / rows;
+  gint width = gtk_widget_get_allocated_width (plugin->pager);
+  gint height = gtk_widget_get_allocated_height (plugin->pager);
+  gboolean vertical = xfce_panel_plugin_get_mode (XFCE_PANEL_PLUGIN (plugin)) == XFCE_PANEL_PLUGIN_MODE_VERTICAL;
+  gint n_cols = vertical ? rows : per_row;
+  gint n_lines = vertical ? per_row : rows;
+  gint col, line, number;
+
+  if (n < 1)
+    return -1;
+
+  col = CLAMP ((gint) x / MAX (1, (width - (n_cols - 1)) / n_cols + 1), 0, n_cols - 1);
+  line = CLAMP ((gint) y / MAX (1, (height - (n_lines - 1)) / n_lines + 1), 0, n_lines - 1);
+  if (gtk_widget_get_direction (plugin->pager) == GTK_TEXT_DIR_RTL)
+    col = n_cols - col - 1;
+
+  number = vertical ? col * per_row + line : line * per_row + col;
+
+  return number < n ? number : -1;
+}
+
+
+
+static void
+pager_plugin_hide_name (PagerPlugin *plugin)
+{
+  if (plugin->name_window != NULL)
+    gtk_widget_hide (plugin->name_window);
+}
+
+
+
+/* Our own label instead of a GTK tooltip, which cannot be shown without delay */
+static void
+pager_plugin_show_name (PagerPlugin *plugin,
+                        gdouble x,
+                        gdouble y)
+{
+  WnckWorkspace *workspace = NULL;
+  GdkRectangle area;
+  GtkRequisition size;
+  gint number, origin_x, origin_y, pos_x, pos_y, height;
+
+  number = pager_plugin_workspace_at (plugin, x, y);
+  if (number >= 0)
+    workspace = wnck_screen_get_workspace (wnck_handle_get_default_screen (plugin->wnck_handle), number);
+
+  if (workspace == NULL || plugin->rename_window != NULL)
+    {
+      pager_plugin_hide_name (plugin);
+      return;
+    }
+
+  if (plugin->name_window == NULL)
+    {
+      plugin->name_window = gtk_window_new (GTK_WINDOW_POPUP);
+      gtk_window_set_type_hint (GTK_WINDOW (plugin->name_window), GDK_WINDOW_TYPE_HINT_TOOLTIP);
+      gtk_style_context_add_class (gtk_widget_get_style_context (plugin->name_window),
+                                   GTK_STYLE_CLASS_TOOLTIP);
+      plugin->name_label = gtk_label_new (NULL);
+      g_object_set (plugin->name_label, "margin", 6, NULL);
+      gtk_container_add (GTK_CONTAINER (plugin->name_window), plugin->name_label);
+      gtk_widget_show (plugin->name_label);
+    }
+
+  gtk_label_set_text (GTK_LABEL (plugin->name_label), wnck_workspace_get_name (workspace));
+  gtk_widget_get_preferred_size (plugin->name_window, NULL, &size);
+  gtk_window_resize (GTK_WINDOW (plugin->name_window), size.width, size.height);
+
+  /* centre under the pointer, or above it for a panel at the bottom */
+  gdk_window_get_origin (gtk_widget_get_window (plugin->pager), &origin_x, &origin_y);
+  height = gtk_widget_get_allocated_height (plugin->pager);
+  gdk_monitor_get_geometry (panel_utils_get_monitor_at_widget (plugin->pager), &area);
+  pos_x = CLAMP (origin_x + (gint) x - size.width / 2,
+                 area.x, MAX (area.x, area.x + area.width - size.width));
+  pos_y = origin_y + height + 2;
+  if (pos_y + size.height > area.y + area.height)
+    pos_y = origin_y - size.height - 2;
+
+  gtk_window_move (GTK_WINDOW (plugin->name_window), pos_x, pos_y);
+  gtk_widget_show (plugin->name_window);
+}
+
+
+
+static gboolean
+pager_plugin_motion (GtkWidget *widget,
+                     GdkEventMotion *event,
+                     PagerPlugin *plugin)
+{
+  pager_plugin_show_name (plugin, event->x, event->y);
+  return FALSE;
+}
+
+
+
+/* also name the target while a window is dragged here from the taskbar */
+static gboolean
+pager_plugin_drag_motion (GtkWidget *widget,
+                          GdkDragContext *context,
+                          gint x,
+                          gint y,
+                          guint time,
+                          PagerPlugin *plugin)
+{
+  pager_plugin_show_name (plugin, x, y);
+  return FALSE;
+}
+
+
+
+static gboolean
+pager_plugin_leave (GtkWidget *widget,
+                    GdkEventCrossing *event,
+                    PagerPlugin *plugin)
+{
+  pager_plugin_hide_name (plugin);
+  return FALSE;
+}
+
+
+
+static void
+pager_plugin_show_rename (PagerPlugin *plugin,
+                          WnckWorkspace *workspace,
+                          guint32 time)
+{
+  GtkWidget *window, *box, *label, *entry;
+  gint number = wnck_workspace_get_number (workspace);
+  gchar *title;
+  gint x, y;
+
+  pager_plugin_hide_name (plugin);
+  if (plugin->rename_window != NULL)
+    gtk_widget_destroy (plugin->rename_window);
+
+  window = plugin->rename_window = gtk_window_new (GTK_WINDOW_TOPLEVEL);
+  gtk_window_set_decorated (GTK_WINDOW (window), FALSE);
+  gtk_window_set_resizable (GTK_WINDOW (window), FALSE);
+  gtk_window_set_type_hint (GTK_WINDOW (window), GDK_WINDOW_TYPE_HINT_DIALOG);
+  gtk_window_set_skip_taskbar_hint (GTK_WINDOW (window), TRUE);
+  gtk_window_set_skip_pager_hint (GTK_WINDOW (window), TRUE);
+  gtk_window_set_keep_above (GTK_WINDOW (window), TRUE);
+  gtk_window_stick (GTK_WINDOW (window));
+
+  box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 4);
+  gtk_container_set_border_width (GTK_CONTAINER (box), 6);
+  gtk_container_add (GTK_CONTAINER (window), box);
+
+  title = g_strdup_printf (_("Name of workspace %d"), number + 1);
+  label = gtk_label_new (title);
+  gtk_label_set_xalign (GTK_LABEL (label), 0.0);
+  gtk_box_pack_start (GTK_BOX (box), label, FALSE, FALSE, 0);
+  g_free (title);
+
+  entry = gtk_entry_new ();
+  gtk_entry_set_width_chars (GTK_ENTRY (entry), 28);
+  gtk_entry_set_text (GTK_ENTRY (entry), wnck_workspace_get_name (workspace));
+  g_object_set_data (G_OBJECT (entry), "workspace-number", GINT_TO_POINTER (number));
+  gtk_box_pack_start (GTK_BOX (box), entry, FALSE, FALSE, 0);
+
+  g_signal_connect (entry, "activate", G_CALLBACK (pager_plugin_rename_activate), plugin);
+  g_signal_connect (window, "key-press-event", G_CALLBACK (pager_plugin_rename_key_press), NULL);
+  g_signal_connect (window, "focus-out-event", G_CALLBACK (pager_plugin_rename_focus_out), NULL);
+  g_signal_connect (window, "destroy", G_CALLBACK (pager_plugin_rename_destroyed), plugin);
+
+  xfce_panel_plugin_block_autohide (XFCE_PANEL_PLUGIN (plugin), TRUE);
+
+  gtk_widget_show_all (box);
+  gtk_widget_realize (window);
+  xfce_panel_plugin_position_widget (XFCE_PANEL_PLUGIN (plugin), window, NULL, &x, &y);
+  gtk_window_move (GTK_WINDOW (window), x, y);
+  gtk_window_present_with_time (GTK_WINDOW (window), time);
+  gtk_widget_grab_focus (entry);
+}
+
+
+
+static gboolean
+pager_plugin_button_press (GtkWidget *widget,
+                           GdkEventButton *event,
+                           PagerPlugin *plugin)
+{
+  WnckWorkspace *workspace;
+  gint number;
+
+  if (event->button != 1)
+    return FALSE;
+
+  pager_plugin_hide_name (plugin);
+  number = pager_plugin_workspace_at (plugin, event->x, event->y);
+  if (event->type == GDK_BUTTON_PRESS)
+    plugin->pressed_workspace = number;
+  else if (event->type == GDK_2BUTTON_PRESS && number >= 0)
+    {
+      workspace = wnck_screen_get_workspace (wnck_handle_get_default_screen (plugin->wnck_handle), number);
+      if (workspace != NULL)
+        pager_plugin_show_rename (plugin, workspace, event->time);
+    }
+
+  /* keep libwnck from seeing it: dragging windows inside the switcher is disabled */
+  return TRUE;
+}
+
+
+
+static gboolean
+pager_plugin_button_release (GtkWidget *widget,
+                             GdkEventButton *event,
+                             PagerPlugin *plugin)
+{
+  WnckScreen *screen;
+  WnckWorkspace *workspace;
+  gint number;
+
+  if (event->button != 1)
+    return FALSE;
+
+  number = pager_plugin_workspace_at (plugin, event->x, event->y);
+  if (number >= 0 && number == plugin->pressed_workspace)
+    {
+      screen = wnck_handle_get_default_screen (plugin->wnck_handle);
+      workspace = wnck_screen_get_workspace (screen, number);
+      if (workspace != NULL && workspace != wnck_screen_get_active_workspace (screen))
+        wnck_workspace_activate (workspace, event->time);
+    }
+  plugin->pressed_workspace = -1;
+
+  return TRUE;
+}
+
+
+
 static void
 pager_plugin_drag_begin_event (GtkWidget *widget,
                                GdkDragContext *context,
@@ -623,11 +1057,28 @@ pager_plugin_screen_layout_changed (PagerPlugin *plugin,
       g_signal_connect_swapped (G_OBJECT (plugin->pager), "scroll-event",
                                 G_CALLBACK (pager_plugin_scroll_event), plugin);
 
+      g_signal_connect (G_OBJECT (plugin->pager), "button-press-event",
+                        G_CALLBACK (pager_plugin_button_press), plugin);
+      g_signal_connect (G_OBJECT (plugin->pager), "button-release-event",
+                        G_CALLBACK (pager_plugin_button_release), plugin);
+      g_signal_connect (G_OBJECT (plugin->pager), "motion-notify-event",
+                        G_CALLBACK (pager_plugin_motion), plugin);
+      g_signal_connect (G_OBJECT (plugin->pager), "leave-notify-event",
+                        G_CALLBACK (pager_plugin_leave), plugin);
+      g_signal_connect (G_OBJECT (plugin->pager), "drag-motion",
+                        G_CALLBACK (pager_plugin_drag_motion), plugin);
+      g_signal_connect_swapped (G_OBJECT (plugin->pager), "drag-leave",
+                                G_CALLBACK (pager_plugin_hide_name), plugin);
+      g_signal_connect_swapped (G_OBJECT (plugin->pager), "destroy",
+                                G_CALLBACK (pager_plugin_hide_name), plugin);
+
       /* properties that change screen layout must be set after pager is anchored */
       gtk_container_add (GTK_CONTAINER (plugin), plugin->pager);
       wnck_pager_set_display_mode (WNCK_PAGER (plugin->pager), WNCK_PAGER_DISPLAY_CONTENT);
       wnck_pager_set_orientation (WNCK_PAGER (plugin->pager), orientation);
       wnck_pager_set_n_rows (WNCK_PAGER (plugin->pager), plugin->rows);
+      /* set_display_mode() turned libwnck's own tooltip on */
+      gtk_widget_set_has_tooltip (plugin->pager, FALSE);
     }
   else
 #endif
@@ -722,6 +1173,11 @@ pager_plugin_construct (XfcePanelPlugin *panel_plugin)
                          properties, FALSE);
 
   pager_plugin_screen_changed (GTK_WIDGET (plugin), NULL);
+#ifdef ENABLE_X11
+  /* give libwnck time to learn about the workspaces first */
+  if (WINDOWING_IS_X11 ())
+    plugin->restore_names_id = g_timeout_add_seconds (2, pager_plugin_restore_names, plugin);
+#endif
   g_signal_connect (G_OBJECT (plugin), "screen-changed",
                     G_CALLBACK (pager_plugin_screen_changed), NULL);
 }
@@ -736,6 +1192,11 @@ pager_plugin_free_data (XfcePanelPlugin *panel_plugin)
   g_signal_handlers_disconnect_by_func (G_OBJECT (plugin), pager_plugin_screen_changed, NULL);
 
 #ifdef ENABLE_X11
+  if (plugin->restore_names_id != 0)
+    g_source_remove (plugin->restore_names_id);
+  if (plugin->rename_window != NULL)
+    gtk_widget_destroy (plugin->rename_window);
+  g_clear_pointer (&plugin->name_window, gtk_widget_destroy);
 #if WNCK_CHECK_VERSION(43, 0, 0)
   if (plugin->wnck_handle != NULL)
     g_object_unref (plugin->wnck_handle);
