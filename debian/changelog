@@ -1,4 +1,4 @@
-xfce4-panel (4.20.7-1netlinux1) unstable; urgency=medium
+xfce4-panel (4.20.7-854netlinux1~resolute1-1) resolute; urgency=medium
 
   * NetLinux build of Ubuntu's 4.20.7-1.
   * pager: rename workspaces with a middle click, names kept across sessions.
