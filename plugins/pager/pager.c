@@ -868,21 +868,25 @@ pager_plugin_button_press (GtkWidget *widget,
   WnckWorkspace *workspace;
   gint number;
 
-  if (event->button != 1)
+  if (event->button != 1 && event->button != 2)
     return FALSE;
 
   pager_plugin_hide_name (plugin);
   number = pager_plugin_workspace_at (plugin, event->x, event->y);
-  if (event->type == GDK_BUTTON_PRESS)
-    plugin->pressed_workspace = number;
-  else if (event->type == GDK_2BUTTON_PRESS && number >= 0)
+  if (event->button == 1)
+    {
+      /* returning TRUE below keeps libwnck from seeing the left button,
+       * which disables dragging windows inside the switcher */
+      if (event->type == GDK_BUTTON_PRESS)
+        plugin->pressed_workspace = number;
+    }
+  else if (event->type == GDK_BUTTON_PRESS && number >= 0)
     {
       workspace = wnck_screen_get_workspace (wnck_handle_get_default_screen (plugin->wnck_handle), number);
       if (workspace != NULL)
         pager_plugin_show_rename (plugin, workspace, event->time);
     }
 
-  /* keep libwnck from seeing it: dragging windows inside the switcher is disabled */
   return TRUE;
 }
 
