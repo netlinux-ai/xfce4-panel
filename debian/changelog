@@ -1,3 +1,11 @@
+xfce4-panel (4.20.7-857netlinux1~resolute1-1) resolute; urgency=medium
+
+  * pager: apply the "For unnamed workspaces show" setting to the buttons
+    view as well, instead of always labelling them "Workspace N".
+  * tests: cover button labels for each unnamed choice and numbering.
+
+ -- Graham Sutherland <graham@netlinux.co.uk>  Wed, 30 Dec 2026 19:36:59 +0000
+
 xfce4-panel (4.20.7-856netlinux1~resolute1-1) resolute; urgency=medium
 
   * Workspace switcher: choose how a workspace is renamed: nothing, middle
