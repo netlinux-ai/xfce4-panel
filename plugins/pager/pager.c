@@ -58,6 +58,10 @@ pager_plugin_scroll_event (GtkWidget *widget,
                            GdkEventScroll *event);
 #ifdef ENABLE_X11
 static void
+pager_plugin_hide_name (PagerPlugin *plugin);
+static gboolean
+pager_plugin_restore_names (gpointer data);
+static void
 pager_plugin_drag_begin_event (GtkWidget *widget,
                                GdkDragContext *context,
                                gpointer user_data);
@@ -133,6 +137,12 @@ struct _PagerPlugin
   gboolean numbering;
   gfloat ratio;
 
+  /* additions to the miniature view, all off by default */
+  gboolean rename_enabled;
+  gboolean instant_names;
+  gboolean window_dragging;
+  guint unnamed_popup;
+
   /* synchronize plugin with master plugin which manages workspace layout */
   guint sync_idle_id;
   gboolean sync_wait;
@@ -153,6 +163,15 @@ struct _PagerPlugin
 
 #define NAMES_PROPERTY "/workspace-names"
 
+/* what the instant popup shows for a workspace without a name of its own,
+ * in the order of the list in the properties dialog */
+enum
+{
+  UNNAMED_POPUP_NAME,   /* "Workspace 3" */
+  UNNAMED_POPUP_NUMBER, /* "3" */
+  UNNAMED_POPUP_NONE
+};
+
 enum
 {
   PROP_0,
@@ -160,7 +179,11 @@ enum
   PROP_WRAP_WORKSPACES,
   PROP_MINIATURE_VIEW,
   PROP_ROWS,
-  PROP_NUMBERING
+  PROP_NUMBERING,
+  PROP_RENAME_ENABLED,
+  PROP_INSTANT_NAMES,
+  PROP_WINDOW_DRAGGING,
+  PROP_UNNAMED_POPUP
 };
 
 static GSList *plugin_list = NULL;
@@ -230,6 +253,36 @@ pager_plugin_class_init (PagerPluginClass *klass)
                                                          NULL, NULL,
                                                          FALSE,
                                                          G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS));
+
+  g_object_class_install_property (gobject_class,
+                                   PROP_RENAME_ENABLED,
+                                   g_param_spec_boolean ("rename-enabled",
+                                                         NULL, NULL,
+                                                         FALSE,
+                                                         G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS));
+
+  g_object_class_install_property (gobject_class,
+                                   PROP_INSTANT_NAMES,
+                                   g_param_spec_boolean ("instant-names",
+                                                         NULL, NULL,
+                                                         FALSE,
+                                                         G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS));
+
+  g_object_class_install_property (gobject_class,
+                                   PROP_WINDOW_DRAGGING,
+                                   g_param_spec_boolean ("window-dragging",
+                                                         NULL, NULL,
+                                                         TRUE,
+                                                         G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS));
+
+  g_object_class_install_property (gobject_class,
+                                   PROP_UNNAMED_POPUP,
+                                   g_param_spec_uint ("unnamed-popup",
+                                                      NULL, NULL,
+                                                      UNNAMED_POPUP_NAME,
+                                                      UNNAMED_POPUP_NONE,
+                                                      UNNAMED_POPUP_NAME,
+                                                      G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS));
 }
 
 
@@ -245,6 +298,10 @@ pager_plugin_init (PagerPlugin *plugin)
   plugin->miniature_view = WINDOWING_IS_X11 ();
   plugin->numbering = FALSE;
   plugin->ratio = 1.0;
+  plugin->rename_enabled = FALSE;
+  plugin->instant_names = FALSE;
+  plugin->window_dragging = TRUE;
+  plugin->unnamed_popup = UNNAMED_POPUP_NAME;
   plugin->pager = NULL;
   plugin->sync_idle_id = 0;
   plugin->sync_wait = TRUE;
@@ -294,6 +351,22 @@ pager_plugin_get_property (GObject *object,
 
     case PROP_NUMBERING:
       g_value_set_boolean (value, plugin->numbering);
+      break;
+
+    case PROP_RENAME_ENABLED:
+      g_value_set_boolean (value, plugin->rename_enabled);
+      break;
+
+    case PROP_INSTANT_NAMES:
+      g_value_set_boolean (value, plugin->instant_names);
+      break;
+
+    case PROP_WINDOW_DRAGGING:
+      g_value_set_boolean (value, plugin->window_dragging);
+      break;
+
+    case PROP_UNNAMED_POPUP:
+      g_value_set_uint (value, plugin->unnamed_popup);
       break;
 
     default:
@@ -375,6 +448,37 @@ pager_plugin_set_property (GObject *object,
       if (plugin->pager != NULL
           && !plugin->miniature_view)
         pager_buttons_set_numbering (PAGER_BUTTONS (plugin->pager), plugin->numbering);
+      break;
+
+    case PROP_RENAME_ENABLED:
+      plugin->rename_enabled = g_value_get_boolean (value);
+#ifdef ENABLE_X11
+      if (!plugin->rename_enabled && plugin->rename_window != NULL)
+        gtk_widget_destroy (plugin->rename_window);
+
+      /* bring back saved names, giving libwnck time to learn about the workspaces */
+      if (plugin->rename_enabled && WINDOWING_IS_X11 () && plugin->restore_names_id == 0)
+        plugin->restore_names_id = g_timeout_add_seconds (2, pager_plugin_restore_names, plugin);
+#endif
+      break;
+
+    case PROP_INSTANT_NAMES:
+      plugin->instant_names = g_value_get_boolean (value);
+#ifdef ENABLE_X11
+      if (plugin->pager != NULL && plugin->miniature_view)
+        {
+          pager_plugin_hide_name (plugin);
+          gtk_widget_set_has_tooltip (plugin->pager, !plugin->instant_names);
+        }
+#endif
+      break;
+
+    case PROP_WINDOW_DRAGGING:
+      plugin->window_dragging = g_value_get_boolean (value);
+      break;
+
+    case PROP_UNNAMED_POPUP:
+      plugin->unnamed_popup = g_value_get_uint (value);
       break;
 
     default:
@@ -554,7 +658,7 @@ pager_plugin_restore_names (gpointer data)
   XfconfChannel *channel = pager_plugin_names_channel (plugin);
   gchar **saved = xfconf_channel_get_string_list (channel, NAMES_PROPERTY);
 
-  if (saved != NULL)
+  if (saved != NULL && plugin->rename_enabled)
     {
       GPtrArray *names = pager_plugin_current_names (plugin);
 
@@ -569,9 +673,9 @@ pager_plugin_restore_names (gpointer data)
         pager_plugin_write_names (names);
 
       g_ptr_array_free (names, TRUE);
-      g_strfreev (saved);
     }
 
+  g_strfreev (saved);
   g_object_unref (channel);
   plugin->restore_names_id = 0;
 
@@ -714,22 +818,66 @@ pager_plugin_hide_name (PagerPlugin *plugin)
 
 
 
+/* What the instant popup shows for a workspace, or NULL for no popup */
+static gchar *
+pager_plugin_popup_text (PagerPlugin *plugin,
+                         WnckWorkspace *workspace)
+{
+  /* libwnck's and openbox's stand-ins for a name */
+  const gchar *formats[] = { "Workspace %d", _("Workspace %d"), "desktop %d" };
+  const gchar *name = wnck_workspace_get_name (workspace);
+  gint number = wnck_workspace_get_number (workspace) + 1;
+  gboolean unnamed = name == NULL || *name == '\0';
+
+  for (guint i = 0; !unnamed && i < G_N_ELEMENTS (formats); i++)
+    {
+      gchar *placeholder = g_strdup_printf (formats[i], number);
+      unnamed = strcmp (name, placeholder) == 0;
+      g_free (placeholder);
+    }
+
+  if (!unnamed)
+    return g_strdup (name);
+
+  switch (plugin->unnamed_popup)
+    {
+    case UNNAMED_POPUP_NUMBER:
+      return g_strdup_printf ("%d", number);
+
+    case UNNAMED_POPUP_NONE:
+      return NULL;
+
+    default:
+      return name != NULL && *name != '\0' ? g_strdup (name)
+                                           : g_strdup_printf (_("Workspace %d"), number);
+    }
+}
+
+
+
 /* Our own label instead of a GTK tooltip, which cannot be shown without delay */
 static void
 pager_plugin_show_name (PagerPlugin *plugin,
                         gdouble x,
                         gdouble y)
 {
+  gchar *text = NULL;
   WnckWorkspace *workspace = NULL;
   GdkRectangle area;
   GtkRequisition size;
   gint number, origin_x, origin_y, pos_x, pos_y, height;
 
+  if (!plugin->instant_names)
+    return;
+
   number = pager_plugin_workspace_at (plugin, x, y);
   if (number >= 0)
     workspace = wnck_screen_get_workspace (wnck_handle_get_default_screen (plugin->wnck_handle), number);
 
-  if (workspace == NULL || plugin->rename_window != NULL)
+  if (workspace != NULL && plugin->rename_window == NULL)
+    text = pager_plugin_popup_text (plugin, workspace);
+
+  if (text == NULL)
     {
       pager_plugin_hide_name (plugin);
       return;
@@ -747,7 +895,10 @@ pager_plugin_show_name (PagerPlugin *plugin,
       gtk_widget_show (plugin->name_label);
     }
 
-  gtk_label_set_text (GTK_LABEL (plugin->name_label), wnck_workspace_get_name (workspace));
+  gtk_label_set_text (GTK_LABEL (plugin->name_label), text);
+  /* not visible, but lets accessibility and test tools read the popup */
+  gtk_window_set_title (GTK_WINDOW (plugin->name_window), text);
+  g_free (text);
   gtk_widget_get_preferred_size (plugin->name_window, NULL, &size);
   gtk_window_resize (GTK_WINDOW (plugin->name_window), size.width, size.height);
 
@@ -763,6 +914,35 @@ pager_plugin_show_name (PagerPlugin *plugin,
 
   gtk_window_move (GTK_WINDOW (plugin->name_window), pos_x, pos_y);
   gtk_widget_show (plugin->name_window);
+}
+
+
+
+/* runs before libwnck's handler, which would offer to drag windows */
+static gboolean
+pager_plugin_query_tooltip (GtkWidget *widget,
+                            gint x,
+                            gint y,
+                            gboolean keyboard_mode,
+                            GtkTooltip *tooltip,
+                            PagerPlugin *plugin)
+{
+  gint number = pager_plugin_workspace_at (plugin, x, y);
+  WnckWorkspace *workspace;
+  gchar *text;
+
+  if (plugin->window_dragging || number < 0)
+    return FALSE;
+
+  workspace = wnck_screen_get_workspace (wnck_handle_get_default_screen (plugin->wnck_handle), number);
+  if (workspace == NULL)
+    return FALSE;
+
+  text = g_strdup_printf (_("Click to switch to \"%s\""), wnck_workspace_get_name (workspace));
+  gtk_tooltip_set_text (tooltip, text);
+  g_free (text);
+
+  return TRUE;
 }
 
 
@@ -832,6 +1012,7 @@ pager_plugin_show_rename (PagerPlugin *plugin,
   gtk_container_add (GTK_CONTAINER (window), box);
 
   title = g_strdup_printf (_("Name of workspace %d"), number + 1);
+  gtk_window_set_title (GTK_WINDOW (window), title);
   label = gtk_label_new (title);
   gtk_label_set_xalign (GTK_LABEL (label), 0.0);
   gtk_box_pack_start (GTK_BOX (box), label, FALSE, FALSE, 0);
@@ -868,10 +1049,11 @@ pager_plugin_button_press (GtkWidget *widget,
   WnckWorkspace *workspace;
   gint number;
 
-  if (event->button != 1 && event->button != 2)
+  pager_plugin_hide_name (plugin);
+  if (!(event->button == 1 && !plugin->window_dragging)
+      && !(event->button == 2 && plugin->rename_enabled))
     return FALSE;
 
-  pager_plugin_hide_name (plugin);
   number = pager_plugin_workspace_at (plugin, event->x, event->y);
   if (event->button == 1)
     {
@@ -901,7 +1083,10 @@ pager_plugin_button_release (GtkWidget *widget,
   WnckWorkspace *workspace;
   gint number;
 
-  if (event->button != 1)
+  if (event->button == 2 && plugin->rename_enabled)
+    return TRUE;
+
+  if (event->button != 1 || plugin->window_dragging)
     return FALSE;
 
   number = pager_plugin_workspace_at (plugin, event->x, event->y);
@@ -1061,6 +1246,8 @@ pager_plugin_screen_layout_changed (PagerPlugin *plugin,
       g_signal_connect_swapped (G_OBJECT (plugin->pager), "scroll-event",
                                 G_CALLBACK (pager_plugin_scroll_event), plugin);
 
+      g_signal_connect (G_OBJECT (plugin->pager), "query-tooltip",
+                        G_CALLBACK (pager_plugin_query_tooltip), plugin);
       g_signal_connect (G_OBJECT (plugin->pager), "button-press-event",
                         G_CALLBACK (pager_plugin_button_press), plugin);
       g_signal_connect (G_OBJECT (plugin->pager), "button-release-event",
@@ -1082,7 +1269,7 @@ pager_plugin_screen_layout_changed (PagerPlugin *plugin,
       wnck_pager_set_orientation (WNCK_PAGER (plugin->pager), orientation);
       wnck_pager_set_n_rows (WNCK_PAGER (plugin->pager), plugin->rows);
       /* set_display_mode() turned libwnck's own tooltip on */
-      gtk_widget_set_has_tooltip (plugin->pager, FALSE);
+      gtk_widget_set_has_tooltip (plugin->pager, !plugin->instant_names);
     }
   else
 #endif
@@ -1154,6 +1341,10 @@ pager_plugin_construct (XfcePanelPlugin *panel_plugin)
     { "miniature-view", G_TYPE_BOOLEAN },
     { "rows", G_TYPE_UINT },
     { "numbering", G_TYPE_BOOLEAN },
+    { "rename-enabled", G_TYPE_BOOLEAN },
+    { "instant-names", G_TYPE_BOOLEAN },
+    { "window-dragging", G_TYPE_BOOLEAN },
+    { "unnamed-popup", G_TYPE_UINT },
     { NULL }
   };
 
@@ -1177,11 +1368,6 @@ pager_plugin_construct (XfcePanelPlugin *panel_plugin)
                          properties, FALSE);
 
   pager_plugin_screen_changed (GTK_WIDGET (plugin), NULL);
-#ifdef ENABLE_X11
-  /* give libwnck time to learn about the workspaces first */
-  if (WINDOWING_IS_X11 ())
-    plugin->restore_names_id = g_timeout_add_seconds (2, pager_plugin_restore_names, plugin);
-#endif
   g_signal_connect (G_OBJECT (plugin), "screen-changed",
                     G_CALLBACK (pager_plugin_screen_changed), NULL);
 }
@@ -1379,6 +1565,27 @@ pager_plugin_configure_plugin (XfcePanelPlugin *panel_plugin)
   g_object_bind_property (G_OBJECT (plugin), "numbering",
                           G_OBJECT (object), "active",
                           G_BINDING_SYNC_CREATE | G_BINDING_BIDIRECTIONAL);
+
+  /* the additions only work on the miniature view */
+  {
+    const gchar *switches[] = { "rename-enabled", "instant-names", "window-dragging", "unnamed-popup" };
+
+    for (guint i = 0; i < G_N_ELEMENTS (switches); i++)
+      {
+        gchar *label_id = g_strconcat (switches[i], "-label", NULL);
+        GObject *label = gtk_builder_get_object (builder, label_id);
+
+        object = gtk_builder_get_object (builder, switches[i]);
+        panel_return_if_fail (GTK_IS_WIDGET (object) && GTK_IS_WIDGET (label));
+        g_object_bind_property (G_OBJECT (plugin), "miniature-view", label, "visible",
+                                G_BINDING_SYNC_CREATE);
+        g_object_bind_property (G_OBJECT (plugin), "miniature-view", object, "visible",
+                                G_BINDING_SYNC_CREATE);
+        g_object_bind_property (G_OBJECT (plugin), switches[i], object, "active",
+                                G_BINDING_SYNC_CREATE | G_BINDING_BIDIRECTIONAL);
+        g_free (label_id);
+      }
+  }
 
   /* signals to monitor number of workspace changes */
   g_object_set_data (G_OBJECT (builder), "panel-plugin", panel_plugin);
