@@ -12,6 +12,8 @@
 # Connect with an SSH tunnel, then point a VNC viewer at localhost:5907:
 #   ssh -L 5907:localhost:5907 dev
 #
+# PANEL_WM selects the window manager: xfwm4 (default) or an openbox binary.
+#
 # Needs: tightvncserver, tightvncpasswd, xfwm4, dbus-x11, x11-xserver-utils.
 #
 # Isolation: Xtightvnc listens on localhost only and needs the ~/.vnc/passwd
@@ -28,6 +30,7 @@ GEOMETRY=${GEOMETRY:-1280x800}
 TEST_HOME=${TEST_HOME:-$HOME/panel-test-home}
 PASSWD_FILE=${PASSWD_FILE:-$HOME/.vnc/passwd}
 RUN_DIR=$TEST_HOME/run
+PANEL_WM=${PANEL_WM:-xfwm4}
 
 xvnc_pid()    { pgrep -u "$(id -u)" -f "^Xtightvnc :$DISPLAY_NUM " || true; }
 session_pid() { cat "$RUN_DIR/session.pid" 2>/dev/null || true; }
@@ -68,7 +71,8 @@ start() {
         XDG_DATA_DIRS="$PANEL_PREFIX/share:/usr/local/share:/usr/share" \
         XDG_CONFIG_DIRS="$PANEL_PREFIX/etc/xdg:/etc/xdg" \
         XDG_RUNTIME_DIR="$RUN_DIR" \
-        dbus-run-session -- sh -c 'xfwm4 --compositor=off & exec xfce4-panel' \
+        dbus-run-session -- sh -c 'case "${1##*/}" in xfwm4) "$1" --compositor=off & ;; *) "$1" --sm-disable & ;; esac
+                                   sleep 1; exec xfce4-panel' sh "$PANEL_WM" \
         > "$RUN_DIR/session.log" 2>&1 &
     echo $! > "$RUN_DIR/session.pid"
 

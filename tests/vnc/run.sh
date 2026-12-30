@@ -4,15 +4,20 @@
 # Runs entirely on the machine it is started on (intended: a shell on `dev`):
 #   ~/xfce4-panel/tests/vnc/run.sh
 #
+# Needs no X server or user: everything happens on a virtual VNC display.
+#
 # Steps: copy the tracked source files to a fresh work dir, meson setup,
-# ninja, ninja install into a private prefix, start Xtightvnc + xfwm4 + the
-# panel with a throwaway HOME and password (via vnc-panel.sh), then run
-# tests/vnc/test_panel.py against that display. Exit status is the test
-# result (0 = all passed).
+# ninja, ninja install into a private prefix, then for each suite start
+# Xtightvnc + window manager + panel with a throwaway HOME and password (via
+# vnc-panel.sh) and run tests/vnc/test_<suite>.py against that display.
+# Exit status is 0 if every suite passed.
 #
 # Environment:
 #   TEST_DISPLAY  X display number for the test server (default 77)
 #   WORK_DIR      work directory (default: new ~/panel-vnc-test.XXXXXX)
+#   SUITES        suites to run (default "panel pager")
+#   PANEL_WM      xfwm4 (default) or the path of an openbox binary
+#   ARTIFACTS     screenshots and logs (default tests/vnc/artifacts)
 #   KEEP=1        leave the VNC desktop and work dir up afterwards, so you
 #                 can connect and look (connection details are printed)
 #   SKIP_BUILD=1  reuse WORK_DIR's existing build/install (needs WORK_DIR)
@@ -20,7 +25,7 @@
 #   PYTHON_OVERRIDE  python3 to try first for the tests (must import Xlib)
 #
 # Needs: the build dependencies in debian/control, plus tightvncserver,
-# xfwm4, dbus-x11, xauth, python3-xlib.
+# xfwm4, dbus-x11, xauth, python3-xlib, xdotool, wmctrl, xterm, imagemagick.
 
 set -eu
 
@@ -29,6 +34,9 @@ TEST_DISPLAY=${TEST_DISPLAY:-77}
 JOBS=${JOBS:-$(nproc)}
 KEEP=${KEEP:-0}
 SKIP_BUILD=${SKIP_BUILD:-0}
+SUITES=${SUITES:-panel pager}
+PANEL_WM=${PANEL_WM:-xfwm4}
+ARTIFACTS=$(realpath -m "${ARTIFACTS:-$SRC_DIR/tests/vnc/artifacts}")
 
 step() { printf '\n==> %s\n' "$*"; }
 die()  { echo "FAIL: $*" >&2; exit 1; }
@@ -59,7 +67,9 @@ cleanup() {
 }
 trap cleanup EXIT
 
-command -v Xtightvnc >/dev/null || die "Xtightvnc not installed"
+for tool in Xtightvnc tightvncpasswd xdotool wmctrl xterm import "$PANEL_WM"; do
+    command -v "$tool" >/dev/null || die "$tool not installed"
+done
 
 # The tests need python3-xlib. A PATH python3 (e.g. a conda env) may lack it,
 # so use the first candidate that can import Xlib; fail before building if none can.
@@ -89,34 +99,51 @@ else
     [ -x "$PREFIX/bin/xfce4-panel" ] || die "SKIP_BUILD set but $PREFIX/bin/xfce4-panel missing"
     # still refresh the helper scripts from the working tree
     cp "$SRC_DIR/vnc-panel.sh" "$BUILD_SRC/vnc-panel.sh"
-    rm -rf "$TEST_HOME"
 fi
 
-step "Starting TightVNC desktop :$TEST_DISPLAY"
-# Fixed single-panel layout of built-in plugins only, so results do not depend
-# on the host's /etc/xdg default (which may name plugins that are not built here).
-mkdir -p "$TEST_HOME/.config/xfce4/xfconf/xfce-perchannel-xml"
-cp "$SRC_DIR/tests/vnc/xfce4-panel.xml" "$TEST_HOME/.config/xfce4/xfconf/xfce-perchannel-xml/"
+# Each suite gets its own fresh desktop, with a fixed layout of built-in
+# plugins only, so results do not depend on the host's /etc/xdg default.
 VNC_PW=$(tr -dc 'a-z0-9' < /dev/urandom | head -c8)
 printf '%s\n' "$VNC_PW" | tightvncpasswd -f > "$PASSWD_FILE"
 chmod 600 "$PASSWD_FILE"
-export DISPLAY_NUM=$TEST_DISPLAY TEST_HOME PASSWD_FILE PANEL_PREFIX=$PREFIX
-"$BUILD_SRC/vnc-panel.sh" start
-echo "VNC password: $VNC_PW   (view: ssh -L $RFB_PORT:localhost:$RFB_PORT <host>, vncviewer localhost::$RFB_PORT)"
+export DISPLAY_NUM=$TEST_DISPLAY TEST_HOME PASSWD_FILE PANEL_PREFIX=$PREFIX PANEL_WM
+mkdir -p "$ARTIFACTS"
 
-step "Running tests"
-set +e
-DISPLAY=":$TEST_DISPLAY" VNC_PANEL="$BUILD_SRC/vnc-panel.sh" \
-    SESSION_LOG="$TEST_HOME/run/session.log" \
-    "$PYTHON" -I "$SRC_DIR/tests/vnc/test_panel.py"
-rc=$?
-set -e
+rc=0
+for suite in $SUITES; do
+    case "$suite" in
+        panel) config=xfce4-panel.xml ;;
+        pager) config=xfce4-panel-pager.xml ;;
+        *) die "unknown suite '$suite' (panel, pager)" ;;
+    esac
+    [ "$KEEP" = 1 ] || stop_desktop
+    rm -rf "$TEST_HOME"
+    mkdir -p "$TEST_HOME/.config/xfce4/xfconf/xfce-perchannel-xml"
+    cp "$SRC_DIR/tests/vnc/$config" \
+        "$TEST_HOME/.config/xfce4/xfconf/xfce-perchannel-xml/xfce4-panel.xml"
 
+    step "Running suite '$suite' on TightVNC desktop :$TEST_DISPLAY ($PANEL_WM)"
+    "$BUILD_SRC/vnc-panel.sh" start >/dev/null
+    set +e
+    DISPLAY=":$TEST_DISPLAY" VNC_PANEL="$BUILD_SRC/vnc-panel.sh" ARTIFACTS="$ARTIFACTS" \
+        SESSION_LOG="$TEST_HOME/run/session.log" \
+        "$PYTHON" -I "$SRC_DIR/tests/vnc/test_$suite.py"
+    suite_rc=$?
+    set -e
+    cp "$TEST_HOME/run/session.log" "$ARTIFACTS/$suite-session.log"
+    [ "$suite_rc" = 0 ] || rc=$suite_rc
+    [ "$KEEP" = 1 ] && break    # leave the first failing or only desktop up
+    stop_desktop
+    sleep 1
+done
+
+echo "screenshots and logs: $ARTIFACTS"
 if [ "$KEEP" = 1 ]; then
-    echo "KEEP=1: desktop :$TEST_DISPLAY left running; stop with:"
+    echo "KEEP=1: desktop :$TEST_DISPLAY left running (VNC password: $VNC_PW); stop with:"
     echo "  DISPLAY_NUM=$TEST_DISPLAY TEST_HOME=$TEST_HOME PASSWD_FILE=$PASSWD_FILE PANEL_PREFIX=$PREFIX $BUILD_SRC/vnc-panel.sh stop"
+elif [ "$rc" = 0 ]; then
+    rm -rf "$WORK_DIR"
 else
-    stop_desktop   # before the work dir (and vnc-panel.sh with it) is removed
-    if [ "$rc" = 0 ]; then rm -rf "$WORK_DIR"; else echo "work dir kept for inspection: $WORK_DIR"; fi
+    echo "work dir kept for inspection: $WORK_DIR"
 fi
 exit $rc
