@@ -81,8 +81,31 @@ start() {
     echo "Tunnel with: ssh -L $RFB_PORT:localhost:$RFB_PORT <host>"
 }
 
+# The panel that belongs to THIS session (same HOME and DISPLAY), never the
+# user's own desktop panel. Prints nothing if there is none.
+session_panel_pid() {
+    local p penv
+    for p in $(pgrep -u "$(id -u)" -x xfce4-panel); do
+        penv=$(tr '\0' '\n' < "/proc/$p/environ" 2>/dev/null) || continue
+        if grep -qx "HOME=$TEST_HOME" <<< "$penv" && grep -qx "DISPLAY=:$DISPLAY_NUM" <<< "$penv"; then
+            echo "$p"
+            return
+        fi
+    done
+}
+
 stop() {
     local pid
+    # Let the panel finish on its own before its X server goes away, so it
+    # shuts down cleanly (and writes its coverage counters, if built with them).
+    pid=$(session_panel_pid)
+    if [ -n "$pid" ]; then
+        kill "$pid" 2>/dev/null || true
+        for _ in $(seq 1 100); do
+            kill -0 "$pid" 2>/dev/null || break
+            sleep 0.1
+        done
+    fi
     pid=$(session_pid)
     # Signal the session's process group (dbus, xfwm4, panel), then Xtightvnc.
     [ -n "$pid" ] && kill -- "-$pid" 2>/dev/null || true
@@ -100,17 +123,10 @@ status() {
 }
 
 session_exec() {
-    # Pick the panel that belongs to THIS session (same HOME and DISPLAY).
     # Never fall back to "the first xfce4-panel": that is the user's own
     # desktop, and its D-Bus bus would receive the test's xfconf writes.
-    local pid="" p env_file penv
-    for p in $(pgrep -u "$(id -u)" -x xfce4-panel); do
-        penv=$(tr '\0' '\n' < "/proc/$p/environ" 2>/dev/null) || continue
-        if grep -qx "HOME=$TEST_HOME" <<< "$penv" && grep -qx "DISPLAY=:$DISPLAY_NUM" <<< "$penv"; then
-            pid=$p
-            break
-        fi
-    done
+    local pid env_file
+    pid=$(session_panel_pid)
     [ -n "$pid" ] || { echo "no xfce4-panel for this test session (HOME=$TEST_HOME DISPLAY=:$DISPLAY_NUM)" >&2; exit 1; }
     env_file=/proc/$pid/environ
     exec env -i \

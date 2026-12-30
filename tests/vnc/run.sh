@@ -19,6 +19,8 @@
 #   MATRIX        only matrix cases whose name contains one of these words
 #   PANEL_WM      xfwm4 (default) or the path of an openbox binary
 #   ARTIFACTS     screenshots and logs (default tests/vnc/artifacts)
+#   COVERAGE=1    build with gcov and report line/branch coverage of the
+#                 workspace switcher to ARTIFACTS/coverage (needs gcov)
 #   KEEP=1        leave the VNC desktop and work dir up afterwards, so you
 #                 can connect and look (connection details are printed)
 #   SKIP_BUILD=1  reuse WORK_DIR's existing build/install (needs WORK_DIR)
@@ -35,6 +37,7 @@ TEST_DISPLAY=${TEST_DISPLAY:-77}
 JOBS=${JOBS:-$(nproc)}
 KEEP=${KEEP:-0}
 SKIP_BUILD=${SKIP_BUILD:-0}
+COVERAGE=${COVERAGE:-0}
 SUITES=${SUITES:-panel pager matrix}
 PANEL_WM=${PANEL_WM:-xfwm4}
 ARTIFACTS=$(realpath -m "${ARTIFACTS:-$SRC_DIR/tests/vnc/artifacts}")
@@ -91,7 +94,8 @@ if [ "$SKIP_BUILD" != 1 ]; then
     step "Building (log: $WORK_DIR/build.log)"
     (
         cd "$BUILD_SRC"
-        meson setup build --prefix="$PREFIX" --libdir=lib --sysconfdir="$PREFIX/etc"
+        meson setup build --prefix="$PREFIX" --libdir=lib --sysconfdir="$PREFIX/etc" \
+            $([ "$COVERAGE" = 1 ] && echo -Db_coverage=true)
         ninja -C build -j"$JOBS"
         ninja -C build install
     ) > "$WORK_DIR/build.log" 2>&1 || { tail -n 40 "$WORK_DIR/build.log" >&2; die "build failed (see $WORK_DIR/build.log)"; }
@@ -109,6 +113,8 @@ printf '%s\n' "$VNC_PW" | tightvncpasswd -f > "$PASSWD_FILE"
 chmod 600 "$PASSWD_FILE"
 export DISPLAY_NUM=$TEST_DISPLAY TEST_HOME PASSWD_FILE PANEL_PREFIX=$PREFIX PANEL_WM
 mkdir -p "$ARTIFACTS"
+# counters accumulate across suites; start this run from zero
+[ "$COVERAGE" = 1 ] && find "$BUILD_SRC/build" -name '*.gcda' -delete
 
 rc=0
 for suite in $SUITES; do
@@ -138,6 +144,21 @@ for suite in $SUITES; do
     stop_desktop
     sleep 1
 done
+
+if [ "$COVERAGE" = 1 ]; then
+    step "Workspace switcher coverage (annotated sources in $ARTIFACTS/coverage)"
+    rm -rf "$ARTIFACTS/coverage"
+    mkdir -p "$ARTIFACTS/coverage"
+    gcda=$(find "$BUILD_SRC/build/plugins/pager" -name '*.gcda')
+    [ -n "$gcda" ] || die "COVERAGE=1 but no counters were written (was the build made with COVERAGE=1?)"
+    (
+        cd "$BUILD_SRC/build"
+        # shellcheck disable=SC2086
+        gcov -b -r -s "$BUILD_SRC" $gcda > "$ARTIFACTS/coverage/summary.txt"
+        mv ./*.gcov "$ARTIFACTS/coverage/"
+    )
+    grep -A3 "^File .*plugins/pager/" "$ARTIFACTS/coverage/summary.txt"
+fi
 
 echo "screenshots and logs: $ARTIFACTS"
 if [ "$KEEP" = 1 ]; then
