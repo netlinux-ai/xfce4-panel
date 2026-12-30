@@ -1,3 +1,14 @@
+xfce4-panel (4.20.7-855netlinux1~resolute1-1) resolute; urgency=medium
+
+  * Workspace switcher: the additions are now settings in its properties,
+    off by default: rename with a middle click, show the name at once on
+    hover, drag windows within the switcher, and what the popup shows for
+    unnamed workspaces.
+  * Put the name popup beside the switcher on side panels.
+  * Add GUI tests for the switcher, including its settings in combination.
+
+ -- Graham Sutherland <graham@netlinux.co.uk>  Wed, 30 Dec 2026 15:54:35 +0000
+
 xfce4-panel (4.20.7-854netlinux1~resolute1-1) resolute; urgency=medium
 
   * NetLinux build of Ubuntu's 4.20.7-1.
