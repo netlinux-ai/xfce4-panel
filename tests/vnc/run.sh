@@ -25,7 +25,7 @@
 #   PYTHON_OVERRIDE  python3 to try first for the tests (must import Xlib)
 #
 # Needs: the build dependencies in debian/control, plus tightvncserver,
-# xfwm4, dbus-x11, xauth, python3-xlib, xdotool, wmctrl, xterm, imagemagick.
+# xfwm4, dbus-x11, xauth, python3-xlib, wmctrl, xterm, imagemagick.
 
 set -eu
 
@@ -67,7 +67,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-for tool in Xtightvnc tightvncpasswd xdotool wmctrl xterm import "$PANEL_WM"; do
+for tool in Xtightvnc tightvncpasswd wmctrl xterm import "$PANEL_WM"; do
     command -v "$tool" >/dev/null || die "$tool not installed"
 done
 

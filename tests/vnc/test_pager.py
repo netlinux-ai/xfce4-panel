@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""GUI tests for the workspace switcher, driven with xdotool (see run.sh).
+"""GUI tests for the workspace switcher (see run.sh).
+
+Input is injected with XTEST; xdotool is not used because it crashes on
+TightVNC, which has no XKB.
 
 Environment: DISPLAY (the test desktop), VNC_PANEL (path to vnc-panel.sh),
 SESSION_LOG (panel log), ARTIFACTS (where screenshots are written).
@@ -13,7 +16,8 @@ import sys
 import time
 import traceback
 
-from Xlib import X, display
+from Xlib import X, XK, display
+from Xlib.ext import xtest
 
 VNC_PANEL = os.environ["VNC_PANEL"]
 SESSION_LOG = os.environ["SESSION_LOG"]
@@ -37,10 +41,6 @@ def run(*args):
     return subprocess.run(args, check=True, capture_output=True, text=True, timeout=20).stdout.strip()
 
 
-def xdo(*args):
-    return run("xdotool", *[str(a) for a in args])
-
-
 def session(*args):
     return run(VNC_PANEL, "exec", *args)
 
@@ -62,29 +62,59 @@ def cell(number):
 AWAY = (SCREEN_W // 2, SCREEN_H - 100)
 
 
+def fake(event, detail=0, **position):
+    xtest.fake_input(d, event, detail, **position)
+    d.sync()
+
+
 def move(point):
-    xdo("mousemove", "--sync", *point)
+    fake(X.MotionNotify, x=int(point[0]), y=int(point[1]))
 
 
-def click(point, button=1, repeat=1):
+def button(number, down):
+    fake(X.ButtonPress if down else X.ButtonRelease, number)
+
+
+def click(point, number=1):
     move(point)
     time.sleep(0.2)
-    xdo("click", "--repeat", repeat, "--delay", 80, button)
+    button(number, True)
+    time.sleep(0.05)
+    button(number, False)
+
+
+def key(name, ctrl=False):
+    """Press a key given by keysym name or as a single character."""
+    keysym = XK.string_to_keysym(name) or ord(name)
+    code = d.keysym_to_keycode(keysym)
+    assert code, f"no key for {name!r}"
+    modifiers = []
+    if ctrl:
+        modifiers.append(d.keysym_to_keycode(XK.XK_Control_L))
+    if d.keycode_to_keysym(code, 0) != keysym:
+        modifiers.append(d.keysym_to_keycode(XK.XK_Shift_L))
+    for modifier in modifiers:
+        fake(X.KeyPress, modifier)
+    fake(X.KeyPress, code)
+    fake(X.KeyRelease, code)
+    for modifier in reversed(modifiers):
+        fake(X.KeyRelease, modifier)
+    time.sleep(0.03)
 
 
 def drag(start, end, during=None):
     move(start)
     time.sleep(0.3)
-    xdo("mousedown", 1)
+    button(1, True)
     try:
         for step in range(1, 21):
-            xdo("mousemove", start[0] + (end[0] - start[0]) * step // 20,
-                start[1] + (end[1] - start[1]) * step // 20)
+            move((start[0] + (end[0] - start[0]) * step // 20,
+                  start[1] + (end[1] - start[1]) * step // 20))
             time.sleep(0.03)
         time.sleep(0.5)
         return during() if during else None
     finally:
-        xdo("mouseup", 1)
+        button(1, False)
         time.sleep(0.8)
 
 
@@ -97,8 +127,17 @@ def wait_for(cond, timeout=8, step=0.05):
         time.sleep(step)
 
 
+def cardinal(window, name):
+    prop = window.get_full_property(d.intern_atom(name), X.AnyPropertyType)
+    return int(prop.value[0]) if prop is not None else None
+
+
 def current_workspace():
-    return int(xdo("get_desktop"))
+    return cardinal(root, "_NET_CURRENT_DESKTOP")
+
+
+def workspace_count():
+    return cardinal(root, "_NET_NUMBER_OF_DESKTOPS")
 
 
 def names():
@@ -154,7 +193,7 @@ def open_rename(number):
     move(cell(number))
     time.sleep(1.0)     # let any hover popup appear first
     hovering = panel_windows()
-    xdo("click", 2)
+    click(cell(number), 2)
     opened = wait_for(lambda: panel_windows() - hovering - before, 3)
     assert opened, f"no rename box after middle click on cell {number}"
     time.sleep(0.4)
@@ -162,20 +201,20 @@ def open_rename(number):
 
 
 def type_name(text):
-    xdo("key", "ctrl+a")
-    if text:
-        xdo("type", "--delay", 30, text)
-    else:
-        xdo("key", "BackSpace")
+    key("a", ctrl=True)
+    for character in text:
+        key("space" if character == " " else character)
+    if not text:
+        key("BackSpace")
 
 
 def switch_to(number):
-    xdo("set_desktop", number)
+    run("wmctrl", "-s", str(number))
     assert wait_for(lambda: current_workspace() == number), f"could not switch to {number}"
 
 
 def reset():
-    xdo("key", "Escape")
+    key("Escape")
     switch_to(0)
     set_names([default_name(i) for i in range(WORKSPACES)])
     xfconf("-p", "/plugins/plugin-1/workspace-names", "-r")
@@ -189,16 +228,15 @@ class TestWindow:
         switch_to(0)
         self.process = subprocess.Popen(["xterm", "-title", "pager-test"],
                                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        self.id = wait_for(lambda: subprocess.run(
-            ["xdotool", "search", "--onlyvisible", "--name", "^pager-test$"],
-            capture_output=True, text=True).stdout.split())[0]
+        self.id = wait_for(lambda: [line.split()[0] for line in run("wmctrl", "-l").splitlines()
+                                    if line.endswith(" pager-test")])[0]
         time.sleep(0.5)
         run("wmctrl", "-i", "-r", self.id, "-e", f"0,0,80,{SCREEN_W},{SCREEN_H - 120}")
         time.sleep(1.0)
         return self
 
     def workspace(self):
-        return int(xdo("get_desktop_for_window", self.id))
+        return cardinal(d.create_resource_object("window", int(self.id, 16)), "_NET_WM_DESKTOP")
 
     def __exit__(self, *exc):
         self.process.kill()
@@ -209,7 +247,7 @@ class TestWindow:
 
 def test_switcher_setup():
     run("wmctrl", "-n", str(WORKSPACES))
-    assert wait_for(lambda: xdo("get_num_desktops") == str(WORKSPACES), 15), "wrong workspace count"
+    assert wait_for(lambda: workspace_count() == WORKSPACES, 15), "wrong workspace count"
     assert wait_for(lambda: panel_windows(), 30), "no panel window"
     time.sleep(3)       # the switcher restores saved names shortly after starting
     shot("00-start")
@@ -245,7 +283,7 @@ def test_middle_click_renames():
     shot("20-rename-box")
     assert current_workspace() == 0, "middle click switched workspace"
     type_name("Media")
-    xdo("key", "Return")
+    key("Return")
     assert wait_for(lambda: names()[3] == "Media", 3), f"name not set: {names()}"
     assert names()[2] == default_name(2) and names()[4] == default_name(4), "neighbours changed"
     assert "Media" in xfconf("-p", "/plugins/plugin-1/workspace-names").split("\n"), "name not saved"
@@ -258,7 +296,7 @@ def test_escape_cancels_rename():
     reset()
     before = open_rename(1)
     type_name("Discarded")
-    xdo("key", "Escape")
+    key("Escape")
     assert wait_for(lambda: not panel_windows() - before, 3), "rename box stayed open"
     assert names()[1] == default_name(1), f"cancel still renamed: {names()[1]}"
 
@@ -268,7 +306,7 @@ def test_empty_name_restores_default():
     for text in ("Phone", ""):
         open_rename(1)
         type_name(text)
-        xdo("key", "Return")
+        key("Return")
         time.sleep(0.8)
     assert names()[1] == default_name(1), f"expected default, got {names()[1]!r}"
 
@@ -277,7 +315,7 @@ def test_names_survive_panel_restart():
     reset()
     open_rename(5)
     type_name("Money")
-    xdo("key", "Return")
+    key("Return")
     assert wait_for(lambda: names()[5] == "Money", 3)
     set_names([default_name(i) for i in range(WORKSPACES)])     # as after a new X session
     session("xfce4-panel", "-r")
