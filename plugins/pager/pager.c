@@ -138,7 +138,7 @@ struct _PagerPlugin
   gfloat ratio;
 
   /* additions to the miniature view, all off by default */
-  gboolean rename_enabled;
+  guint rename_gesture;
   gboolean instant_names;
   gboolean window_dragging;
   guint unnamed_popup;
@@ -158,10 +158,26 @@ struct _PagerPlugin
 
   /* cell in which the left button went down */
   gint pressed_workspace;
+
+  /* telling which clicks rename */
+  guint renaming_button;
+  gint last_pressed;
+  gint previous_pressed;
+  gint double_clicked;
+  guint rename_idle_id;
 #endif
 };
 
 #define NAMES_PROPERTY "/workspace-names"
+
+/* how a workspace is renamed, in the order of the list in the properties dialog */
+enum
+{
+  RENAME_OFF,
+  RENAME_MIDDLE_CLICK,
+  RENAME_DOUBLE_CLICK,
+  RENAME_RIGHT_CLICK /* Ctrl+right click still opens the menu */
+};
 
 /* what the instant popup shows for a workspace without a name of its own,
  * in the order of the list in the properties dialog */
@@ -180,7 +196,7 @@ enum
   PROP_MINIATURE_VIEW,
   PROP_ROWS,
   PROP_NUMBERING,
-  PROP_RENAME_ENABLED,
+  PROP_RENAME_GESTURE,
   PROP_INSTANT_NAMES,
   PROP_WINDOW_DRAGGING,
   PROP_UNNAMED_POPUP
@@ -255,11 +271,13 @@ pager_plugin_class_init (PagerPluginClass *klass)
                                                          G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS));
 
   g_object_class_install_property (gobject_class,
-                                   PROP_RENAME_ENABLED,
-                                   g_param_spec_boolean ("rename-enabled",
-                                                         NULL, NULL,
-                                                         FALSE,
-                                                         G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS));
+                                   PROP_RENAME_GESTURE,
+                                   g_param_spec_uint ("rename-gesture",
+                                                      NULL, NULL,
+                                                      RENAME_OFF,
+                                                      RENAME_RIGHT_CLICK,
+                                                      RENAME_OFF,
+                                                      G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS));
 
   g_object_class_install_property (gobject_class,
                                    PROP_INSTANT_NAMES,
@@ -298,7 +316,10 @@ pager_plugin_init (PagerPlugin *plugin)
   plugin->miniature_view = WINDOWING_IS_X11 ();
   plugin->numbering = FALSE;
   plugin->ratio = 1.0;
-  plugin->rename_enabled = FALSE;
+#ifdef ENABLE_X11
+  plugin->last_pressed = plugin->previous_pressed = plugin->double_clicked = -1;
+#endif
+  plugin->rename_gesture = RENAME_OFF;
   plugin->instant_names = FALSE;
   plugin->window_dragging = TRUE;
   plugin->unnamed_popup = UNNAMED_POPUP_NAME;
@@ -353,8 +374,8 @@ pager_plugin_get_property (GObject *object,
       g_value_set_boolean (value, plugin->numbering);
       break;
 
-    case PROP_RENAME_ENABLED:
-      g_value_set_boolean (value, plugin->rename_enabled);
+    case PROP_RENAME_GESTURE:
+      g_value_set_uint (value, plugin->rename_gesture);
       break;
 
     case PROP_INSTANT_NAMES:
@@ -450,14 +471,14 @@ pager_plugin_set_property (GObject *object,
         pager_buttons_set_numbering (PAGER_BUTTONS (plugin->pager), plugin->numbering);
       break;
 
-    case PROP_RENAME_ENABLED:
-      plugin->rename_enabled = g_value_get_boolean (value);
+    case PROP_RENAME_GESTURE:
+      plugin->rename_gesture = g_value_get_uint (value);
 #ifdef ENABLE_X11
-      if (!plugin->rename_enabled && plugin->rename_window != NULL)
+      if (plugin->rename_gesture == RENAME_OFF && plugin->rename_window != NULL)
         gtk_widget_destroy (plugin->rename_window);
 
       /* bring back saved names, giving libwnck time to learn about the workspaces */
-      if (plugin->rename_enabled && WINDOWING_IS_X11 () && plugin->restore_names_id == 0)
+      if (plugin->rename_gesture != RENAME_OFF && WINDOWING_IS_X11 () && plugin->restore_names_id == 0)
         plugin->restore_names_id = g_timeout_add_seconds (2, pager_plugin_restore_names, plugin);
 #endif
       break;
@@ -658,7 +679,7 @@ pager_plugin_restore_names (gpointer data)
   XfconfChannel *channel = pager_plugin_names_channel (plugin);
   gchar **saved = xfconf_channel_get_string_list (channel, NAMES_PROPERTY);
 
-  if (saved != NULL && plugin->rename_enabled)
+  if (saved != NULL && plugin->rename_gesture != RENAME_OFF)
     {
       GPtrArray *names = pager_plugin_current_names (plugin);
 
@@ -1053,33 +1074,98 @@ pager_plugin_show_rename (PagerPlugin *plugin,
 
 
 
+static void
+pager_plugin_rename_cell (PagerPlugin *plugin,
+                          gint number,
+                          guint32 time)
+{
+  WnckScreen *screen = wnck_handle_get_default_screen (plugin->wnck_handle);
+  WnckWorkspace *workspace = number >= 0 ? wnck_screen_get_workspace (screen, number) : NULL;
+
+  if (workspace != NULL)
+    pager_plugin_show_rename (plugin, workspace, time);
+}
+
+
+
+/* after a double click, once libwnck has finished with the button release */
+static gboolean
+pager_plugin_rename_idle (gpointer data)
+{
+  PagerPlugin *plugin = data;
+
+  plugin->rename_idle_id = 0;
+  if (plugin->pager != NULL && plugin->rename_gesture == RENAME_DOUBLE_CLICK)
+    pager_plugin_rename_cell (plugin, plugin->double_clicked, gtk_get_current_event_time ());
+
+  return G_SOURCE_REMOVE;
+}
+
+
+
+/* whether this button press is the one set up to rename */
+static gboolean
+pager_plugin_is_rename_click (PagerPlugin *plugin,
+                              GdkEventButton *event)
+{
+  switch (plugin->rename_gesture)
+    {
+    case RENAME_MIDDLE_CLICK:
+      return event->button == 2;
+
+    case RENAME_RIGHT_CLICK:
+      /* with Ctrl it is left to the panel, for its menu */
+      return event->button == 3 && (event->state & GDK_CONTROL_MASK) == 0;
+
+    default:
+      return FALSE;
+    }
+}
+
+
+
 static gboolean
 pager_plugin_button_press (GtkWidget *widget,
                            GdkEventButton *event,
                            PagerPlugin *plugin)
 {
-  WnckWorkspace *workspace;
   gint number;
 
   pager_plugin_hide_name (plugin);
-  if (!(event->button == 1 && !plugin->window_dragging)
-      && !(event->button == 2 && plugin->rename_enabled))
+  number = pager_plugin_workspace_at (plugin, event->x, event->y);
+
+  if (pager_plugin_is_rename_click (plugin, event))
+    {
+      if (event->type == GDK_BUTTON_PRESS)
+        {
+          plugin->renaming_button = event->button;
+          pager_plugin_rename_cell (plugin, number, event->time);
+        }
+
+      return TRUE;
+    }
+
+  if (event->button != 1)
     return FALSE;
 
-  number = pager_plugin_workspace_at (plugin, event->x, event->y);
-  if (event->button == 1)
+  /* GTK counts two clicks close together as a double click even in two cells */
+  if (event->type == GDK_BUTTON_PRESS)
     {
-      /* returning TRUE below keeps libwnck from seeing the left button,
-       * which disables dragging windows inside the switcher */
-      if (event->type == GDK_BUTTON_PRESS)
-        plugin->pressed_workspace = number;
+      plugin->double_clicked = -1;
+      plugin->previous_pressed = plugin->last_pressed;
+      plugin->last_pressed = number;
     }
-  else if (event->type == GDK_BUTTON_PRESS && number >= 0)
-    {
-      workspace = wnck_screen_get_workspace (wnck_handle_get_default_screen (plugin->wnck_handle), number);
-      if (workspace != NULL)
-        pager_plugin_show_rename (plugin, workspace, event->time);
-    }
+  else if (event->type == GDK_2BUTTON_PRESS && plugin->rename_gesture == RENAME_DOUBLE_CLICK
+           && number >= 0 && number == plugin->previous_pressed)
+    plugin->double_clicked = number;
+
+  if (plugin->window_dragging)
+    return FALSE;
+
+  /* returning TRUE keeps libwnck from seeing the left button, which
+   * disables dragging windows inside the switcher */
+  if (event->type == GDK_BUTTON_PRESS)
+    plugin->pressed_workspace = number;
 
   return TRUE;
 }
@@ -1095,13 +1181,27 @@ pager_plugin_button_release (GtkWidget *widget,
   WnckWorkspace *workspace;
   gint number;
 
-  if (event->button == 2 && plugin->rename_enabled)
-    return TRUE;
+  if (plugin->renaming_button != 0 && event->button == plugin->renaming_button)
+    {
+      plugin->renaming_button = 0;
+      return TRUE;
+    }
 
-  if (event->button != 1 || plugin->window_dragging)
+  if (event->button != 1)
     return FALSE;
 
   number = pager_plugin_workspace_at (plugin, event->x, event->y);
+  if (plugin->double_clicked >= 0)
+    {
+      if (number == plugin->double_clicked && plugin->rename_idle_id == 0)
+        plugin->rename_idle_id = g_idle_add (pager_plugin_rename_idle, plugin);
+      else if (number != plugin->double_clicked)
+        plugin->double_clicked = -1;
+    }
+
+  if (plugin->window_dragging)
+    return FALSE;
+
   if (number >= 0 && number == plugin->pressed_workspace)
     {
       screen = wnck_handle_get_default_screen (plugin->wnck_handle);
@@ -1342,6 +1442,26 @@ pager_plugin_screen_changed (GtkWidget *widget,
 
 
 
+/* 4.20.7-855 had a "rename-enabled" switch, which meant the middle click */
+static void
+pager_plugin_migrate_settings (PagerPlugin *plugin)
+{
+  XfconfChannel *channel = xfconf_channel_new_with_property_base (
+    XFCE_PANEL_CHANNEL_NAME, xfce_panel_plugin_get_property_base (XFCE_PANEL_PLUGIN (plugin)));
+
+  if (xfconf_channel_has_property (channel, "/rename-enabled"))
+    {
+      if (xfconf_channel_get_bool (channel, "/rename-enabled", FALSE)
+          && !xfconf_channel_has_property (channel, "/rename-gesture"))
+        xfconf_channel_set_uint (channel, "/rename-gesture", RENAME_MIDDLE_CLICK);
+      xfconf_channel_reset_property (channel, "/rename-enabled", FALSE);
+    }
+
+  g_object_unref (channel);
+}
+
+
+
 static void
 pager_plugin_construct (XfcePanelPlugin *panel_plugin)
 {
@@ -1353,7 +1473,7 @@ pager_plugin_construct (XfcePanelPlugin *panel_plugin)
     { "miniature-view", G_TYPE_BOOLEAN },
     { "rows", G_TYPE_UINT },
     { "numbering", G_TYPE_BOOLEAN },
-    { "rename-enabled", G_TYPE_BOOLEAN },
+    { "rename-gesture", G_TYPE_UINT },
     { "instant-names", G_TYPE_BOOLEAN },
     { "window-dragging", G_TYPE_BOOLEAN },
     { "unnamed-popup", G_TYPE_UINT },
@@ -1374,6 +1494,8 @@ pager_plugin_construct (XfcePanelPlugin *panel_plugin)
       panel_image_menu_item_set_image (mi, image);
       gtk_widget_show (image);
     }
+
+  pager_plugin_migrate_settings (plugin);
 
   panel_properties_bind (NULL, G_OBJECT (plugin),
                          xfce_panel_plugin_get_property_base (panel_plugin),
@@ -1396,6 +1518,8 @@ pager_plugin_free_data (XfcePanelPlugin *panel_plugin)
 #ifdef ENABLE_X11
   if (plugin->restore_names_id != 0)
     g_source_remove (plugin->restore_names_id);
+  if (plugin->rename_idle_id != 0)
+    g_source_remove (plugin->rename_idle_id);
   if (plugin->rename_window != NULL)
     gtk_widget_destroy (plugin->rename_window);
   g_clear_pointer (&plugin->name_window, gtk_widget_destroy);
@@ -1580,7 +1704,7 @@ pager_plugin_configure_plugin (XfcePanelPlugin *panel_plugin)
 
   /* the additions only work on the miniature view */
   {
-    const gchar *switches[] = { "rename-enabled", "instant-names", "window-dragging", "unnamed-popup" };
+    const gchar *switches[] = { "rename-gesture", "instant-names", "window-dragging", "unnamed-popup" };
 
     for (guint i = 0; i < G_N_ELEMENTS (switches); i++)
       {

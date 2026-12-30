@@ -2,7 +2,7 @@
 """The workspace switcher's settings in combination (see run.sh).
 
 Three groups:
-  combo   every combination of the four additions, each probed the same way
+  combo   every combination of the four settings, each probed the same way
   layout  rows, panel position and workspace count, checking every cell
   other   the switcher's older settings and live changes, with the additions on
 
@@ -24,6 +24,7 @@ from test_pager import (ENABLED, SCREEN_H, SCREEN_W, X, button, click, configure
 
 RATIO = SCREEN_W / SCREEN_H
 UNNAMED = {0: "name", 1: "number", 2: "nothing"}
+GESTURE = {0: "off", 1: "middle", 2: "double", 3: "right"}
 
 
 class Layout:
@@ -91,7 +92,7 @@ def clean(options, layout=STANDARD, named=None):
     wanted = all_default(layout)
     for number, name in (named or {}).items():
         wanted[number] = name
-    time.sleep(2.5 if options["rename-enabled"] else 0.3)     # let any name restore happen first
+    time.sleep(2.5 if options["rename-gesture"] else 0.3)     # let any name restore happen first
     set_names(wanted)
     quiet_windows()
 
@@ -138,33 +139,57 @@ def check_hover(check, options, expected):
             check(new_windows(before, 3), f"hover cell {number}: no delayed tooltip")
 
 
-def check_middle_click(check, options, expected):
-    before = quiet_windows()
-    click(STANDARD.cell(3), 2)
-    time.sleep(1.0)
-    boxes = box_titles(before)
-    if options["rename-enabled"]:
-        check(boxes == ["Name of workspace 4"], f"middle click: rename boxes {boxes}")
-        check(current_workspace() == 0, "middle click: switched workspace as well as renaming")
+def gesture(number, name, layout=None):
+    """Perform one of the clicks on a cell."""
+    point = (layout or STANDARD).cell(number)
+    if name == "middle":
+        click(point, 2)
+    elif name == "right":
+        click(point, 3)
+    elif name == "double":
+        move(point)
+        time.sleep(0.5)     # not to be taken together with an earlier click
+        for _ in range(2):
+            button(1, True)
+            button(1, False)
+            time.sleep(0.08)
+    elif name == "ctrl+right":
+        control = d.keysym_to_keycode(pager.XK.XK_Control_L)
+        pager.fake(X.KeyPress, control)
+        click(point, 3)
+        time.sleep(0.2)
+        pager.fake(X.KeyRelease, control)
+    time.sleep(1.2)         # long enough for a box which loses focus to vanish
+
+
+def check_gestures(check, options, expected):
+    chosen = GESTURE[options["rename-gesture"]]
+    for name in ("middle", "double", "right", "ctrl+right"):
+        switch_to(0)
+        set_names([default_name(0), default_name(1), "Bible"] + [default_name(i) for i in range(3, 8)])
+        before = quiet_windows()
+        gesture(3, name)
+        boxes = box_titles(before)
+        others = len(panel_windows() - before) - len(boxes)
+        # a double click starts with a click, which switches as usual
+        current = 3 if name == "double" else 0
+        check(current_workspace() == current, f"{name} click: on {current_workspace()}, not {current}")
+        if name == chosen:
+            check(boxes == ["Name of workspace 4"], f"{name} click: rename boxes {boxes}")
+            if boxes:
+                pager.type_name("Media")
+                key("Return")
+                check(wait_for(lambda: names()[3] == "Media", 3), f"{name} click: typed name not applied")
+                check(wait_for(lambda: not box_titles(before), 3), f"{name} click: box stayed after Return")
+        else:
+            check(not boxes, f"{name} click: rename box, gesture is {chosen}")
+        if name == "ctrl+right" or (name == "right" and chosen != "right"):
+            check(others > 0, f"{name} click: no panel menu")
+        elif name == "right":
+            check(others == 0, "right click: panel menu as well as the rename box")
         key("Escape")
-        check(wait_for(lambda: not box_titles(before), 3), "rename box ignored Escape")
-    else:
-        check(not boxes, "middle click: rename box although renaming is off")
-        # whatever stock does with a middle click, the other settings must not change it
-        expected.setdefault("middle", current_workspace())
-        check(current_workspace() == expected["middle"],
-              f"middle click: on {current_workspace()}, stock goes to {expected['middle']}")
+        check(wait_for(lambda: not panel_windows() - before, 3), f"{name} click: something stayed open")
     switch_to(0)
-
-
-def check_context_menu(check, options, expected):
-    before = quiet_windows()
-    click(STANDARD.cell(1), 3)
-    check(new_windows(before, 3), "right click: no panel menu")
-    time.sleep(0.3)
-    key("Escape")
-    check(wait_for(lambda: not panel_windows() - before, 3), "panel menu stayed open")
-    check(current_workspace() == 0, "right click switched workspace")
 
 
 def check_drags(check, options, expected):
@@ -178,6 +203,17 @@ def check_drags(check, options, expected):
         pager.run("wmctrl", "-i", "-r", window.id, "-t", "0")
         switch_to(0)
         time.sleep(0.5)
+
+        if options["rename-gesture"] == 2:
+            gesture(0, "double")
+            key("Escape")
+            for number in (1, 6, 3):
+                move(STANDARD.cell(number))
+                time.sleep(0.2)
+            click(pager.AWAY)
+            time.sleep(0.5)
+            check(window.workspace() == 0, f"after a double click the window followed to {window.workspace()}")
+            switch_to(0)
 
         before = quiet_windows()
         task = (int(STANDARD.width) + 60, STANDARD.size // 2)
@@ -194,7 +230,7 @@ def check_drags(check, options, expected):
 def combo_case(options, expected):
     def case(check):
         clean(options, named={2: "Bible"})
-        for probe in (check_left_click, check_hover, check_middle_click, check_context_menu, check_drags):
+        for probe in (check_left_click, check_hover, check_gestures, check_drags):
             probe(check, options, expected)
 
     return case
@@ -203,10 +239,11 @@ def combo_case(options, expected):
 def combo_cases():
     expected = {}
     for rename, instant, dragging, unnamed in itertools.product(
-            (False, True), (False, True), (True, False), UNNAMED):
-        options = {"rename-enabled": rename, "instant-names": instant,
+            GESTURE, (False, True), (True, False), UNNAMED):
+        options = {"rename-gesture": rename, "instant-names": instant,
                    "window-dragging": dragging, "unnamed-popup": unnamed}
-        label = "combo rename=%d instant=%d drag=%d unnamed=%s" % (rename, instant, dragging, UNNAMED[unnamed])
+        label = "combo rename=%s instant=%d drag=%d unnamed=%s" % (GESTURE[rename], instant, dragging,
+                                                                   UNNAMED[unnamed])
         yield label, combo_case(options, expected)
 
 
@@ -240,16 +277,19 @@ def layout_case(layout):
         check(worst is None, worst)
 
         number = layout.workspaces - 2
-        before = quiet_windows()
-        click(layout.cell(number), 2)
-        time.sleep(1.0)
-        boxes = box_titles(before)
-        check(boxes == [f"Name of workspace {number + 1}"], f"middle click cell {number}: {boxes}")
-        if boxes:
-            pager.type_name("Money")
-            key("Return")
-            check(wait_for(lambda: names()[number:number + 1] == ["Money"]
-                           if layout.workspaces <= 8 else "Money" in all_names(), 3), "rename not applied")
+        for choice in (1, 2, 3):
+            configure(rename_gesture=choice)
+            switch_to(0)
+            before = quiet_windows()
+            gesture(number, GESTURE[choice], layout)
+            boxes = box_titles(before)
+            check(boxes == [f"Name of workspace {number + 1}"], f"{GESTURE[choice]} click cell {number}: {boxes}")
+            if boxes:
+                wanted = f"Money{choice}"
+                pager.type_name(wanted)
+                key("Return")
+                check(wait_for(lambda: wanted in all_names(), 3), f"{GESTURE[choice]} click: rename not applied")
+            key("Escape")
         shot("layout-%s-%drows-%d" % (layout.edge, layout.rows, layout.workspaces))
 
     return case
@@ -331,7 +371,7 @@ def rename_off_with_box_open(check):
     click(STANDARD.cell(1), 2)
     time.sleep(1.0)
     check(box_titles(before), "no rename box")
-    configure(rename_enabled=False)
+    configure(rename_gesture=0)
     check(wait_for(lambda: not box_titles(before), 3), "box stayed open after renaming was turned off")
 
 
@@ -346,9 +386,55 @@ def instant_off_with_popup_showing(check):
           "popup stayed after instant names were turned off")
 
 
+def quick_clicks_on_two_cells(check):
+    """Close enough together and in time for GTK to call it a double click."""
+    STANDARD.apply()
+    clean(dict(ENABLED, **{"rename-gesture": 2}))
+    edge = int(STANDARD.width / STANDARD.columns)      # between cells 0 and 1
+    before = quiet_windows()
+    for x in (edge - 2, edge + 2):
+        move((x, 8))
+        button(1, True)
+        button(1, False)
+        time.sleep(0.05)
+    time.sleep(1.2)
+    check(not box_titles(before), "clicks on two different cells opened a rename box")
+    check(current_workspace() == 1, f"second click ignored: on {current_workspace()}")
+
+
+def double_click_on_the_current_workspace(check):
+    STANDARD.apply()
+    for dragging in (True, False):
+        clean(dict(ENABLED, **{"rename-gesture": 2, "window-dragging": dragging}))
+        before = quiet_windows()
+        gesture(0, "double")
+        check(box_titles(before) == ["Name of workspace 1"], f"drag={int(dragging)}: {box_titles(before)}")
+        key("Escape")
+
+
+def first_release_switch_is_carried_over(check):
+    STANDARD.apply()
+    clean(pager.STOCK)
+    if "/plugins/plugin-1/rename-gesture" in xfconf("-l").split():
+        xfconf("-p", "/plugins/plugin-1/rename-gesture", "-r")
+    configure(rename_enabled=True)
+    session("xfce4-panel", "-r")
+    time.sleep(6)
+    check(pager.option("rename-gesture") == 1, f"rename-gesture is {pager.option('rename-gesture')}")
+    check(pager.option("rename-enabled") is None, "old setting left behind")
+    before = quiet_windows()
+    click(STANDARD.cell(2), 2)
+    time.sleep(1.0)
+    check(box_titles(before), "middle click does not rename after carrying over")
+    key("Escape")
+
+
 def other_cases():
     for scrolling, wrap in itertools.product((True, False), repeat=2):
         yield f"other scrolling={int(scrolling)} wrap={int(wrap)}", scrolling_case(scrolling, wrap)
+    yield "other quick clicks on two cells", quick_clicks_on_two_cells
+    yield "other double click on the current workspace", double_click_on_the_current_workspace
+    yield "other first release's switch is carried over", first_release_switch_is_carried_over
     yield "other buttons view and back", buttons_view_case
     yield "other renaming turned off with the box open", rename_off_with_box_open
     yield "other instant names turned off with the popup showing", instant_off_with_popup_showing

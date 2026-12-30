@@ -38,9 +38,9 @@ NET_WM_NAME = d.intern_atom("_NET_WM_NAME")
 WIDGETS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "widgets.py")
 
 # the switcher's additions: what it does out of the box, and with all of them used
-STOCK = {"rename-enabled": False, "instant-names": False, "window-dragging": True, "unnamed-popup": 0}
-ENABLED = {"rename-enabled": True, "instant-names": True, "window-dragging": False, "unnamed-popup": 0}
-RENAME = "Rename workspaces with a middle click"
+STOCK = {"rename-gesture": 0, "instant-names": False, "window-dragging": True, "unnamed-popup": 0}
+ENABLED = {"rename-gesture": 1, "instant-names": True, "window-dragging": False, "unnamed-popup": 0}
+RENAME = "Rename a workspace with"
 INSTANT = "Show the name as soon as the pointer is over it"
 DRAGGING = "Drag windows within the switcher"
 UNNAMED = "For unnamed workspaces show"
@@ -427,12 +427,12 @@ def test_saved_names_wait_for_renaming():
     type_name("Prius")
     key("Return")
     assert wait_for(lambda: names()[4] == "Prius", 3)
-    configure(rename_enabled=False)
+    configure(rename_gesture=0)
     set_names([default_name(i) for i in range(WORKSPACES)])
     session("xfce4-panel", "-r")
     time.sleep(8)
     assert names()[4] == default_name(4), f"saved name restored although renaming is off: {names()[4]}"
-    configure(rename_enabled=True)
+    configure(rename_gesture=1)
     assert wait_for(lambda: names()[4] == "Prius", 10), "saved name not restored on turning renaming on"
 
 
@@ -457,24 +457,35 @@ def press(label):
     time.sleep(0.8)
 
 
+def choose(label, *keys):
+    """Move the selection of a drop-down list; it opens on the current entry."""
+    press(label)
+    for name in keys:
+        key(name)
+    key("Return")
+    time.sleep(0.8)
+
+
 def test_properties_dialog():
     reset(STOCK)
     try:
         shown = open_properties()
         shot("50-dialog-defaults")
-        assert not shown[RENAME]["checked"] and not shown[INSTANT]["checked"], shown
+        assert shown[RENAME]["sensitive"] and not shown[INSTANT]["checked"], shown
         assert shown[DRAGGING]["checked"], shown
         assert not shown[UNNAMED]["sensitive"], "choice usable without the instant popup"
 
-        press(RENAME)
+        for choice in (1, 2, 3):
+            choose(RENAME, "Down")
+            assert wait_for(lambda: option("rename-gesture") == choice, 3), option("rename-gesture")
+        choose(RENAME, "Up", "Up")
+        assert wait_for(lambda: option("rename-gesture") == 1, 3), option("rename-gesture")
         press(INSTANT)
         press(DRAGGING)
-        assert [option(n) for n in ("rename-enabled", "instant-names", "window-dragging")] == [True, True, False]
+        assert [option(n) for n in ("instant-names", "window-dragging")] == [True, False]
         assert widgets()[UNNAMED]["sensitive"], "choice still unusable"
 
-        press(UNNAMED)      # the list opens on the current entry
-        key("Down")
-        key("Return")
+        choose(UNNAMED, "Down")
         assert wait_for(lambda: option("unnamed-popup") == 1, 3), option("unnamed-popup")
         shot("51-dialog-changed")
 
@@ -487,12 +498,12 @@ def test_properties_dialog():
         session("xfce4-panel", "-r")
         time.sleep(5)
         shown = open_properties()
-        assert shown[RENAME]["checked"] and shown[INSTANT]["checked"] and not shown[DRAGGING]["checked"], \
+        assert shown[INSTANT]["checked"] and not shown[DRAGGING]["checked"] and option("rename-gesture") == 1, \
             f"settings lost on restart: {shown}"
-        press(RENAME)
+        choose(RENAME, "Up")
         press(INSTANT)
         press(DRAGGING)
-        assert [option(n) for n in ("rename-enabled", "instant-names", "window-dragging")] == [False, False, True]
+        assert [option(n) for n in ("rename-gesture", "instant-names", "window-dragging")] == [0, False, True]
     finally:
         if widgets():
             press("Close")

@@ -102,3 +102,4 @@ wrapper/wrapper-external-exported.c
 wrapper/wrapper-external-exported.h
 *~
 tests/vnc/artifacts/
+__pycache__/
