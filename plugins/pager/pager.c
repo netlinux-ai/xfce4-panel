@@ -865,7 +865,7 @@ pager_plugin_show_name (PagerPlugin *plugin,
   WnckWorkspace *workspace = NULL;
   GdkRectangle area;
   GtkRequisition size;
-  gint number, origin_x, origin_y, pos_x, pos_y, height;
+  gint number, origin_x, origin_y, pos_x, pos_y, width, height;
 
   if (!plugin->instant_names)
     return;
@@ -902,15 +902,27 @@ pager_plugin_show_name (PagerPlugin *plugin,
   gtk_widget_get_preferred_size (plugin->name_window, NULL, &size);
   gtk_window_resize (GTK_WINDOW (plugin->name_window), size.width, size.height);
 
-  /* centre under the pointer, or above it for a panel at the bottom */
+  /* next to the switcher, level with the pointer, on whichever side there is room */
   gdk_window_get_origin (gtk_widget_get_window (plugin->pager), &origin_x, &origin_y);
+  width = gtk_widget_get_allocated_width (plugin->pager);
   height = gtk_widget_get_allocated_height (plugin->pager);
   gdk_monitor_get_geometry (panel_utils_get_monitor_at_widget (plugin->pager), &area);
-  pos_x = CLAMP (origin_x + (gint) x - size.width / 2,
-                 area.x, MAX (area.x, area.x + area.width - size.width));
-  pos_y = origin_y + height + 2;
-  if (pos_y + size.height > area.y + area.height)
-    pos_y = origin_y - size.height - 2;
+  if (xfce_panel_plugin_get_mode (XFCE_PANEL_PLUGIN (plugin)) == XFCE_PANEL_PLUGIN_MODE_HORIZONTAL)
+    {
+      pos_x = CLAMP (origin_x + (gint) x - size.width / 2,
+                     area.x, MAX (area.x, area.x + area.width - size.width));
+      pos_y = origin_y + height + 2;
+      if (pos_y + size.height > area.y + area.height)
+        pos_y = origin_y - size.height - 2;
+    }
+  else
+    {
+      pos_x = origin_x + width + 2;
+      if (pos_x + size.width > area.x + area.width)
+        pos_x = origin_x - size.width - 2;
+      pos_y = CLAMP (origin_y + (gint) y - size.height / 2,
+                     area.y, MAX (area.y, area.y + area.height - size.height));
+    }
 
   gtk_window_move (GTK_WINDOW (plugin->name_window), pos_x, pos_y);
   gtk_widget_show (plugin->name_window);
