@@ -15,8 +15,8 @@
 # Environment:
 #   TEST_DISPLAY  X display number for the test server (default 77)
 #   WORK_DIR      work directory (default: new ~/panel-vnc-test.XXXXXX)
-#   SUITES        suites to run (default "panel pager matrix")
-#   MATRIX        only matrix cases whose name contains one of these words
+#   SUITES        suites to run (default "panel pager matrix behaviour")
+#   MATRIX        only matrix/behaviour cases whose name contains one of these words
 #   PANEL_WM      xfwm4 (default) or the path of an openbox binary
 #   ARTIFACTS     screenshots and logs (default tests/vnc/artifacts)
 #   COVERAGE=1    build with gcov and report line/branch coverage of the
@@ -38,7 +38,7 @@ JOBS=${JOBS:-$(nproc)}
 KEEP=${KEEP:-0}
 SKIP_BUILD=${SKIP_BUILD:-0}
 COVERAGE=${COVERAGE:-0}
-SUITES=${SUITES:-panel pager matrix}
+SUITES=${SUITES:-panel pager matrix behaviour}
 PANEL_WM=${PANEL_WM:-xfwm4}
 ARTIFACTS=$(realpath -m "${ARTIFACTS:-$SRC_DIR/tests/vnc/artifacts}")
 
@@ -120,8 +120,8 @@ rc=0
 for suite in $SUITES; do
     case "$suite" in
         panel) config=xfce4-panel.xml ;;
-        pager|matrix) config=xfce4-panel-pager.xml ;;
-        *) die "unknown suite '$suite' (panel, pager, matrix)" ;;
+        pager|matrix|behaviour) config=xfce4-panel-pager.xml ;;
+        *) die "unknown suite '$suite' (panel, pager, matrix, behaviour)" ;;
     esac
     [ "$KEEP" = 1 ] || stop_desktop
     rm -rf "$TEST_HOME"
@@ -135,7 +135,7 @@ for suite in $SUITES; do
     DISPLAY=":$TEST_DISPLAY" VNC_PANEL="$BUILD_SRC/vnc-panel.sh" ARTIFACTS="$ARTIFACTS" \
         SESSION_LOG="$TEST_HOME/run/session.log" \
         "$PYTHON" -I "$SRC_DIR/tests/vnc/test_$suite.py" \
-        $([ "$suite" = matrix ] && echo "${MATRIX:-}")
+        $(case "$suite" in matrix|behaviour) echo "${MATRIX:-}" ;; esac)
     suite_rc=$?
     set -e
     cp "$TEST_HOME/run/session.log" "$ARTIFACTS/$suite-session.log"

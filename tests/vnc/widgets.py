@@ -5,7 +5,8 @@ Controls are found through AT-SPI by the text of their label. Prints null if
 the dialog is not open.
 
 With the argument "buttons", prints instead the labels of the switcher's
-buttons (its buttons view), from top to bottom and left to right.
+buttons (its buttons view), from top to bottom and left to right; with
+"button-states", [label, pressed, x, y] for each of them.
 """
 import json
 import sys
@@ -47,7 +48,7 @@ def dialog():
     return None
 
 
-def button_labels():
+def buttons():
     """The switcher's buttons: the panel's largest group of sibling toggle buttons
     (the clock and the taskbar have smaller ones in these tests)."""
     groups = []
@@ -63,13 +64,19 @@ def button_labels():
                 if child and child.get_role() == Atspi.Role.TOGGLE_BUTTON \
                         and child.get_state_set().contains(Atspi.StateType.SHOWING):
                     box = child.get_extents(Atspi.CoordType.SCREEN)
-                    group.append((box.y, box.x, child.get_name()))
+                    group.append((box.y, box.x, [child.get_name(),
+                                                 child.get_state_set().contains(Atspi.StateType.CHECKED),
+                                                 box.x + box.width // 2, box.y + box.height // 2]))
             groups.append(group)
-    return [text for _, _, text in sorted(max(groups, key=len, default=[]))]
+    return [button for _, _, button in sorted(max(groups, key=len, default=[]))]
 
 
 if sys.argv[1:] == ["buttons"]:
-    print(json.dumps(button_labels()))
+    print(json.dumps([button[0] for button in buttons()]))
+    sys.exit()
+
+if sys.argv[1:] == ["button-states"]:
+    print(json.dumps(buttons()))
     sys.exit()
 
 window = dialog()

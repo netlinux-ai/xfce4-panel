@@ -490,9 +490,11 @@ def other_cases():
 
 # -------------------------------------------------------------------------
 
-def main():
+def main(cases=None):
     pager.test_switcher_setup()
-    cases = list(itertools.chain(combo_cases(), other_cases(), layout_cases()))
+    if cases is None:
+        cases = itertools.chain(combo_cases(), other_cases(), layout_cases())
+    cases = list(cases)
     if sys.argv[1:]:
         cases = [(label, case) for label, case in cases if any(o in label for o in sys.argv[1:])]
     failed = 0
