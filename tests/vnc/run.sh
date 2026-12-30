@@ -15,7 +15,8 @@
 # Environment:
 #   TEST_DISPLAY  X display number for the test server (default 77)
 #   WORK_DIR      work directory (default: new ~/panel-vnc-test.XXXXXX)
-#   SUITES        suites to run (default "panel pager")
+#   SUITES        suites to run (default "panel pager matrix")
+#   MATRIX        only matrix cases whose name contains one of these words
 #   PANEL_WM      xfwm4 (default) or the path of an openbox binary
 #   ARTIFACTS     screenshots and logs (default tests/vnc/artifacts)
 #   KEEP=1        leave the VNC desktop and work dir up afterwards, so you
@@ -34,7 +35,7 @@ TEST_DISPLAY=${TEST_DISPLAY:-77}
 JOBS=${JOBS:-$(nproc)}
 KEEP=${KEEP:-0}
 SKIP_BUILD=${SKIP_BUILD:-0}
-SUITES=${SUITES:-panel pager}
+SUITES=${SUITES:-panel pager matrix}
 PANEL_WM=${PANEL_WM:-xfwm4}
 ARTIFACTS=$(realpath -m "${ARTIFACTS:-$SRC_DIR/tests/vnc/artifacts}")
 
@@ -113,8 +114,8 @@ rc=0
 for suite in $SUITES; do
     case "$suite" in
         panel) config=xfce4-panel.xml ;;
-        pager) config=xfce4-panel-pager.xml ;;
-        *) die "unknown suite '$suite' (panel, pager)" ;;
+        pager|matrix) config=xfce4-panel-pager.xml ;;
+        *) die "unknown suite '$suite' (panel, pager, matrix)" ;;
     esac
     [ "$KEEP" = 1 ] || stop_desktop
     rm -rf "$TEST_HOME"
@@ -127,7 +128,8 @@ for suite in $SUITES; do
     set +e
     DISPLAY=":$TEST_DISPLAY" VNC_PANEL="$BUILD_SRC/vnc-panel.sh" ARTIFACTS="$ARTIFACTS" \
         SESSION_LOG="$TEST_HOME/run/session.log" \
-        "$PYTHON" -I "$SRC_DIR/tests/vnc/test_$suite.py"
+        "$PYTHON" -I "$SRC_DIR/tests/vnc/test_$suite.py" \
+        $([ "$suite" = matrix ] && echo "${MATRIX:-}")
     suite_rc=$?
     set -e
     cp "$TEST_HOME/run/session.log" "$ARTIFACTS/$suite-session.log"
