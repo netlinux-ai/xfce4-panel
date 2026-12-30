@@ -231,6 +231,7 @@
             </child>
             <child>
               <object class="GtkLabel" id="rename-enabled-label">
+                <property name="mnemonic-widget">rename-enabled</property>
                 <property name="visible">True</property>
                 <property name="can-focus">False</property>
                 <property name="margin-left">12</property>
@@ -256,6 +257,7 @@
             </child>
             <child>
               <object class="GtkLabel" id="instant-names-label">
+                <property name="mnemonic-widget">instant-names</property>
                 <property name="visible">True</property>
                 <property name="can-focus">False</property>
                 <property name="margin-left">12</property>
@@ -281,6 +283,7 @@
             </child>
             <child>
               <object class="GtkLabel" id="window-dragging-label">
+                <property name="mnemonic-widget">window-dragging</property>
                 <property name="visible">True</property>
                 <property name="can-focus">False</property>
                 <property name="margin-left">12</property>
@@ -306,6 +309,7 @@
             </child>
             <child>
               <object class="GtkLabel" id="unnamed-popup-label">
+                <property name="mnemonic-widget">unnamed-popup</property>
                 <property name="visible">True</property>
                 <property name="sensitive" bind-source="instant-names" bind-property="active" bind-flags="sync-create">False</property>
                 <property name="can-focus">False</property>

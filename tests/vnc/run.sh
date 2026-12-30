@@ -25,7 +25,7 @@
 #   PYTHON_OVERRIDE  python3 to try first for the tests (must import Xlib)
 #
 # Needs: the build dependencies in debian/control, plus tightvncserver,
-# xfwm4, dbus-x11, xauth, python3-xlib, wmctrl, xterm, imagemagick.
+# xfwm4, dbus-x11, xauth, python3-xlib, python3-gi, gir1.2-atspi-2.0, at-spi2-core, wmctrl, xterm, imagemagick.
 
 set -eu
 

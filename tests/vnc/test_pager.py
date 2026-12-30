@@ -10,6 +10,7 @@ SESSION_LOG (panel log), ARTIFACTS (where screenshots are written).
 The layout comes from xfce4-panel-pager.xml: a 40 px panel at the top of the
 screen with the switcher at its left end, two rows of four workspaces.
 """
+import json
 import os
 import subprocess
 import sys
@@ -33,6 +34,16 @@ CELL_H = PANEL_SIZE / ROWS
 CELL_W = CELL_H * SCREEN_W / SCREEN_H
 NAMES = d.intern_atom("_NET_DESKTOP_NAMES")
 UTF8 = d.intern_atom("UTF8_STRING")
+NET_WM_NAME = d.intern_atom("_NET_WM_NAME")
+WIDGETS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "widgets.py")
+
+# the switcher's additions: what it does out of the box, and with all of them used
+STOCK = {"rename-enabled": False, "instant-names": False, "window-dragging": True, "unnamed-popup": 0}
+ENABLED = {"rename-enabled": True, "instant-names": True, "window-dragging": False, "unnamed-popup": 0}
+RENAME = "Rename workspaces with a middle click"
+INSTANT = "Show the name as soon as the pointer is over it"
+DRAGGING = "Drag windows within the switcher"
+UNNAMED = "For unnamed workspaces show"
 
 
 # --- helpers -------------------------------------------------------------
@@ -47,6 +58,38 @@ def session(*args):
 
 def xfconf(*args):
     return session("xfconf-query", "-c", "xfce4-panel", *args)
+
+
+def option(name):
+    """The saved value of a switcher setting, or None if never set."""
+    prop = f"/plugins/plugin-1/{name}"
+    if prop not in xfconf("-l").split():
+        return None
+    value = xfconf("-p", prop)
+    return {"true": True, "false": False}.get(value, value if not value.isdigit() else int(value))
+
+
+def configure(**changes):
+    """Set switcher settings; keywords use _ for -."""
+    for keyword, value in changes.items():
+        name = keyword.replace("_", "-")
+        kind, text = ("bool", str(value).lower()) if isinstance(value, bool) else ("uint", str(value))
+        xfconf("-p", f"/plugins/plugin-1/{name}", "-n", "-t", kind, "-s", text)
+        xfconf("-p", f"/plugins/plugin-1/{name}", "-s", text)
+    time.sleep(0.5)
+
+
+def use(options):
+    configure(**{name.replace("-", "_"): value for name, value in options.items()})
+
+
+def title(window_id):
+    window = d.create_resource_object("window", window_id)
+    try:
+        prop = window.get_full_property(NET_WM_NAME, UTF8)
+        return prop.value.decode() if prop else ""
+    except Exception:
+        return ""
 
 
 def shot(name):
@@ -199,6 +242,9 @@ def open_rename(number):
     click(cell(number), 2)
     opened = wait_for(lambda: panel_windows() - hovering - before, 3)
     assert opened, f"no rename box after middle click on cell {number}"
+    wanted = f"Name of workspace {number + 1}"
+    assert wait_for(lambda: wanted in [title(w) for w in opened], 2), \
+        f"rename box titled {[title(w) for w in opened]}"
     time.sleep(0.4)
     return before
 
@@ -216,12 +262,13 @@ def switch_to(number):
     assert wait_for(lambda: current_workspace() == number), f"could not switch to {number}"
 
 
-def reset():
+def reset(options=ENABLED):
     key("Escape")
     switch_to(0)
     set_names([default_name(i) for i in range(WORKSPACES)])
     if "/plugins/plugin-1/workspace-names" in xfconf("-l").split():
         xfconf("-p", "/plugins/plugin-1/workspace-names", "-r")
+    use(options)
     quiet_windows()
 
 
@@ -259,6 +306,38 @@ def test_switcher_setup():
     assert wait_for(request, 20), f"{workspace_count()} workspaces, wanted {WORKSPACES}"
     time.sleep(3)       # the switcher restores saved names shortly after starting
     shot("00-start")
+
+
+def popup_text(number, wait=1.5):
+    """Hover a cell and return the instant popup's text, or None."""
+    before = quiet_windows()
+    move(cell(number))
+    popup = new_windows(before, wait)
+    return title(popup.pop()) if popup else None
+
+
+def test_defaults_are_stock():
+    assert all(option(name) is None for name in STOCK), "settings present before anything was changed"
+    switch_to(0)
+    before = quiet_windows()
+    move(cell(2))
+    time.sleep(0.25)
+    assert not panel_windows() - before, "popup appeared at once, stock has a delayed tooltip"
+    assert new_windows(before, 3), "stock tooltip never appeared"
+    shot("01-stock-tooltip")
+
+    before = quiet_windows()
+    click(cell(3), 2)
+    time.sleep(1.5)
+    opened = [title(w) for w in panel_windows() - before]
+    assert not any(t.startswith("Name of workspace") for t in opened), "middle click opened a rename box"
+
+    with TestWindow() as window:
+        drag(cell(0), cell(2))
+        assert wait_for(lambda: window.workspace() == 2, 3), "dragging inside the switcher did not work"
+    switch_to(0)
+    click(cell(5))
+    assert wait_for(lambda: current_workspace() == 5, 3), "left click did not switch"
 
 
 def test_left_click_switches_to_every_cell():
@@ -329,6 +408,113 @@ def test_names_survive_panel_restart():
     session("xfce4-panel", "-r")
     assert wait_for(lambda: names()[5] == "Money", 20), f"name not restored: {names()}"
     time.sleep(2)
+
+
+def test_unnamed_popup_choices():
+    for choice, expected in ((0, "Workspace 3"), (1, "3"), (2, None)):
+        reset(dict(ENABLED, **{"unnamed-popup": choice}))
+        text = popup_text(2)
+        shot(f"11-unnamed-{choice}")
+        assert text == expected, f"choice {choice}: popup {text!r}, expected {expected!r}"
+        set_names([default_name(0), default_name(1), "Bible"] + [default_name(i) for i in range(3, WORKSPACES)])
+        time.sleep(0.5)
+        assert popup_text(2) == "Bible", f"choice {choice}: a named workspace lost its popup"
+
+
+def test_saved_names_wait_for_renaming():
+    reset()
+    open_rename(4)
+    type_name("Prius")
+    key("Return")
+    assert wait_for(lambda: names()[4] == "Prius", 3)
+    configure(rename_enabled=False)
+    set_names([default_name(i) for i in range(WORKSPACES)])
+    session("xfce4-panel", "-r")
+    time.sleep(8)
+    assert names()[4] == default_name(4), f"saved name restored although renaming is off: {names()[4]}"
+    configure(rename_enabled=True)
+    assert wait_for(lambda: names()[4] == "Prius", 10), "saved name not restored on turning renaming on"
+
+
+def widgets():
+    return json.loads(session("/usr/bin/python3", "-I", WIDGETS))
+
+
+def open_properties():
+    click(cell(0), 3)
+    time.sleep(1.0)
+    key("p")        # mnemonic of "Properties" in the plugin's menu
+    found = wait_for(widgets, 10, 0.5)
+    assert found, "properties dialog did not open"
+    time.sleep(0.5)
+    return widgets()
+
+
+def press(label):
+    control = widgets()[label]
+    assert control["showing"] and control["sensitive"], f"{label!r} cannot be used: {control}"
+    click(control["centre"])
+    time.sleep(0.8)
+
+
+def test_properties_dialog():
+    reset(STOCK)
+    try:
+        shown = open_properties()
+        shot("50-dialog-defaults")
+        assert not shown[RENAME]["checked"] and not shown[INSTANT]["checked"], shown
+        assert shown[DRAGGING]["checked"], shown
+        assert not shown[UNNAMED]["sensitive"], "choice usable without the instant popup"
+
+        press(RENAME)
+        press(INSTANT)
+        press(DRAGGING)
+        assert [option(n) for n in ("rename-enabled", "instant-names", "window-dragging")] == [True, True, False]
+        assert widgets()[UNNAMED]["sensitive"], "choice still unusable"
+
+        press(UNNAMED)      # the list opens on the current entry
+        key("Down")
+        key("Return")
+        assert wait_for(lambda: option("unnamed-popup") == 1, 3), option("unnamed-popup")
+        shot("51-dialog-changed")
+
+        press("Close")
+        assert wait_for(lambda: widgets() is None, 5), "dialog did not close"
+        assert popup_text(2) == "3", "settings did not take effect"
+        open_rename(1)
+        key("Escape")
+
+        session("xfce4-panel", "-r")
+        time.sleep(5)
+        shown = open_properties()
+        assert shown[RENAME]["checked"] and shown[INSTANT]["checked"] and not shown[DRAGGING]["checked"], \
+            f"settings lost on restart: {shown}"
+        press(RENAME)
+        press(INSTANT)
+        press(DRAGGING)
+        assert [option(n) for n in ("rename-enabled", "instant-names", "window-dragging")] == [False, False, True]
+    finally:
+        if widgets():
+            press("Close")
+
+
+def test_buttons_view_hides_the_additions():
+    reset(STOCK)
+    configure(miniature_view=False)
+    try:
+        time.sleep(2)
+        click((20, 10), 3)
+        time.sleep(1.0)
+        key("p")
+        assert wait_for(widgets, 10, 0.5), "properties dialog did not open"
+        shown = widgets()
+        shot("52-dialog-buttons-view")
+        for label in (RENAME, INSTANT, DRAGGING, UNNAMED):
+            assert label not in shown or not shown[label]["showing"], f"{label!r} shown in buttons view"
+        press("Close")
+    finally:
+        configure(miniature_view=True)
+        time.sleep(2)
 
 
 def test_dragging_inside_switcher_does_nothing():
