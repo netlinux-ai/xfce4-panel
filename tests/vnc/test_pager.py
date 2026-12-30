@@ -226,7 +226,7 @@ class TestWindow:
 
     def __enter__(self):
         switch_to(0)
-        self.process = subprocess.Popen(["xterm", "-title", "pager-test"],
+        self.process = subprocess.Popen(["xterm", "-title", "pager-test", "-e", "sleep", "600"],
                                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.id = wait_for(lambda: [line.split()[0] for line in run("wmctrl", "-l").splitlines()
                                     if line.endswith(" pager-test")])[0]
@@ -246,9 +246,13 @@ class TestWindow:
 # --- tests ---------------------------------------------------------------
 
 def test_switcher_setup():
-    run("wmctrl", "-n", str(WORKSPACES))
-    assert wait_for(lambda: workspace_count() == WORKSPACES, 15), "wrong workspace count"
     assert wait_for(lambda: panel_windows(), 30), "no panel window"
+
+    def request():      # repeated: the window manager may not be listening yet
+        run("wmctrl", "-n", str(WORKSPACES))
+        return wait_for(lambda: workspace_count() == WORKSPACES, 1)
+
+    assert wait_for(request, 20), f"{workspace_count()} workspaces, wanted {WORKSPACES}"
     time.sleep(3)       # the switcher restores saved names shortly after starting
     shot("00-start")
 
