@@ -72,7 +72,8 @@ start() {
         XDG_CONFIG_DIRS="$PANEL_PREFIX/etc/xdg:/etc/xdg" \
         XDG_RUNTIME_DIR="$RUN_DIR" \
         dbus-run-session -- sh -c 'case "${1##*/}" in xfwm4) "$1" --compositor=off & ;; *) "$1" --sm-disable & ;; esac
-                                   sleep 1; exec xfce4-panel' sh "$PANEL_WM" \
+                                   sleep 1; xfce4-panel &
+                                   exec sleep infinity' sh "$PANEL_WM" \
         > "$RUN_DIR/session.log" 2>&1 &
     echo $! > "$RUN_DIR/session.pid"
 

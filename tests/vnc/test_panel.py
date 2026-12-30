@@ -146,9 +146,8 @@ def test_panel_window_appears():
 
 
 def test_panel_process_alive_and_clean_log():
-    pid = subprocess.run(["pgrep", "-u", str(os.getuid()), "-x", "xfce4-panel"],
-                         capture_output=True, text=True).stdout.split()
-    assert pid, "xfce4-panel is not running"
+    # fails unless this session, not just the user's own desktop, has a panel
+    assert subprocess.run([VNC_PANEL, "exec", "true"]).returncode == 0, "xfce4-panel is not running"
     log = open(SESSION_LOG, errors="replace").read()
     for bad in ("has been removed from the configuration", "Segmentation fault", "core dumped"):
         assert bad not in log, f"session log contains {bad!r}"

@@ -357,8 +357,7 @@ def test_taskbar_drag_moves_window():
 
 
 def test_panel_still_running_and_log_clean():
-    assert subprocess.run(["pgrep", "-u", str(os.getuid()), "-x", "xfce4-panel"],
-                          capture_output=True).returncode == 0, "xfce4-panel is not running"
+    session("true")     # fails unless this session still has a panel
     log = open(SESSION_LOG, errors="replace").read()
     for bad in ("has been removed from the configuration", "Segmentation fault", "core dumped",
                 "pager-CRITICAL"):
