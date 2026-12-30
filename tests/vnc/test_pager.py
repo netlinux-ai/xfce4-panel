@@ -68,7 +68,10 @@ def fake(event, detail=0, **position):
 
 
 def move(point):
-    fake(X.MotionNotify, x=int(point[0]), y=int(point[1]))
+    """Arrive as a real pointer does: entering a widget and then moving in it."""
+    for offset in (2, 0):
+        fake(X.MotionNotify, x=int(point[0]) - offset, y=int(point[1]))
+        time.sleep(0.02)
 
 
 def button(number, down):
@@ -217,7 +220,8 @@ def reset():
     key("Escape")
     switch_to(0)
     set_names([default_name(i) for i in range(WORKSPACES)])
-    xfconf("-p", "/plugins/plugin-1/workspace-names", "-r")
+    if "/plugins/plugin-1/workspace-names" in xfconf("-l").split():
+        xfconf("-p", "/plugins/plugin-1/workspace-names", "-r")
     quiet_windows()
 
 
