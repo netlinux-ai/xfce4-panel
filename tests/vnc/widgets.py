@@ -48,21 +48,24 @@ def dialog():
 
 
 def button_labels():
-    found = []
+    """The switcher's buttons: the panel's largest group of sibling toggle buttons
+    (the clock and the taskbar have smaller ones in these tests)."""
+    groups = []
     desktop = Atspi.get_desktop(0)
     for index in range(desktop.get_child_count()):
         app = desktop.get_child_at_index(index)
         if not app or "xfce4-panel" not in (app.get_name() or ""):
             continue
         for node in walk(app):
-            if node.get_role() != Atspi.Role.TOGGLE_BUTTON or not node.get_state_set().contains(Atspi.StateType.SHOWING):
-                continue
-            for child in walk(node):
-                if child.get_role() == Atspi.Role.LABEL:
-                    box = node.get_extents(Atspi.CoordType.SCREEN)
-                    found.append((box.y, box.x, child.get_name()))
-                    break
-    return [text for _, _, text in sorted(found)]
+            group = []
+            for number in range(node.get_child_count()):
+                child = node.get_child_at_index(number)
+                if child and child.get_role() == Atspi.Role.TOGGLE_BUTTON \
+                        and child.get_state_set().contains(Atspi.StateType.SHOWING):
+                    box = child.get_extents(Atspi.CoordType.SCREEN)
+                    group.append((box.y, box.x, child.get_name()))
+            groups.append(group)
+    return [text for _, _, text in sorted(max(groups, key=len, default=[]))]
 
 
 if sys.argv[1:] == ["buttons"]:
