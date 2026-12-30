@@ -498,8 +498,8 @@ pager_plugin_scroll_event (GtkWidget *widget,
 #ifdef ENABLE_X11
 /*
  * Names given through the switcher are kept in xfconf, one entry per workspace
- * ("" for unnamed workspaces), because the root window property does not
- * survive the end of the X session.
+ * ("" for workspaces which were never renamed), because the root window
+ * property does not survive the end of the X session.
  */
 static XfconfChannel *
 pager_plugin_names_channel (PagerPlugin *plugin)
@@ -530,30 +530,6 @@ pager_plugin_write_names (GPtrArray *names)
 
 
 
-/* The name of a workspace, or "" if it only has a placeholder made up by
- * libwnck or the window manager ("Workspace 3", openbox's "desktop 3"). */
-static const gchar *
-pager_plugin_workspace_name (WnckWorkspace *workspace)
-{
-  const gchar *formats[] = { "Workspace %d", _("Workspace %d"), "desktop %d" };
-  const gchar *name = wnck_workspace_get_name (workspace);
-  gint number = wnck_workspace_get_number (workspace);
-
-  for (guint i = 0; i < G_N_ELEMENTS (formats); i++)
-    {
-      gchar *placeholder = g_strdup_printf (formats[i], number + 1);
-      gboolean matches = g_strcmp0 (name, placeholder) == 0;
-
-      g_free (placeholder);
-      if (matches)
-        return "";
-    }
-
-  return name;
-}
-
-
-
 static GPtrArray *
 pager_plugin_current_names (PagerPlugin *plugin)
 {
@@ -563,7 +539,7 @@ pager_plugin_current_names (PagerPlugin *plugin)
   for (gint i = 0; i < wnck_screen_get_workspace_count (screen); i++)
     {
       WnckWorkspace *workspace = wnck_screen_get_workspace (screen, i);
-      g_ptr_array_add (names, g_strdup (workspace != NULL ? pager_plugin_workspace_name (workspace) : ""));
+      g_ptr_array_add (names, g_strdup (workspace != NULL ? wnck_workspace_get_name (workspace) : ""));
     }
 
   return names;
@@ -577,21 +553,25 @@ pager_plugin_restore_names (gpointer data)
   PagerPlugin *plugin = data;
   XfconfChannel *channel = pager_plugin_names_channel (plugin);
   gchar **saved = xfconf_channel_get_string_list (channel, NAMES_PROPERTY);
-  GPtrArray *names = pager_plugin_current_names (plugin);
 
-  for (guint i = 0; saved != NULL && i < names->len && saved[i] != NULL; i++)
-    if (*saved[i] != '\0')
-      {
-        g_free (g_ptr_array_index (names, i));
-        g_ptr_array_index (names, i) = g_strdup (saved[i]);
-      }
+  if (saved != NULL)
+    {
+      GPtrArray *names = pager_plugin_current_names (plugin);
 
-  /* written even without a saved list, to blank out the placeholders */
-  if (names->len > 0)
-    pager_plugin_write_names (names);
+      for (guint i = 0; i < names->len && saved[i] != NULL; i++)
+        if (*saved[i] != '\0')
+          {
+            g_free (g_ptr_array_index (names, i));
+            g_ptr_array_index (names, i) = g_strdup (saved[i]);
+          }
 
-  g_ptr_array_free (names, TRUE);
-  g_strfreev (saved);
+      if (names->len > 0)
+        pager_plugin_write_names (names);
+
+      g_ptr_array_free (names, TRUE);
+      g_strfreev (saved);
+    }
+
   g_object_unref (channel);
   plugin->restore_names_id = 0;
 
@@ -619,7 +599,8 @@ pager_plugin_rename (PagerPlugin *plugin,
     }
 
   g_free (g_ptr_array_index (names, number));
-  g_ptr_array_index (names, number) = g_strdup (name);
+  g_ptr_array_index (names, number) =
+    *name != '\0' ? g_strdup (name) : g_strdup_printf (_("Workspace %d"), number + 1);
   pager_plugin_write_names (names);
 
   /* update the saved list, keeping entries of workspaces that do not currently exist */
@@ -748,9 +729,7 @@ pager_plugin_show_name (PagerPlugin *plugin,
   if (number >= 0)
     workspace = wnck_screen_get_workspace (wnck_handle_get_default_screen (plugin->wnck_handle), number);
 
-  /* unnamed workspaces get no popup at all */
-  if (workspace == NULL || plugin->rename_window != NULL
-      || *pager_plugin_workspace_name (workspace) == '\0')
+  if (workspace == NULL || plugin->rename_window != NULL)
     {
       pager_plugin_hide_name (plugin);
       return;
@@ -768,7 +747,7 @@ pager_plugin_show_name (PagerPlugin *plugin,
       gtk_widget_show (plugin->name_label);
     }
 
-  gtk_label_set_text (GTK_LABEL (plugin->name_label), pager_plugin_workspace_name (workspace));
+  gtk_label_set_text (GTK_LABEL (plugin->name_label), wnck_workspace_get_name (workspace));
   gtk_widget_get_preferred_size (plugin->name_window, NULL, &size);
   gtk_window_resize (GTK_WINDOW (plugin->name_window), size.width, size.height);
 
@@ -860,7 +839,7 @@ pager_plugin_show_rename (PagerPlugin *plugin,
 
   entry = gtk_entry_new ();
   gtk_entry_set_width_chars (GTK_ENTRY (entry), 28);
-  gtk_entry_set_text (GTK_ENTRY (entry), pager_plugin_workspace_name (workspace));
+  gtk_entry_set_text (GTK_ENTRY (entry), wnck_workspace_get_name (workspace));
   g_object_set_data (G_OBJECT (entry), "workspace-number", GINT_TO_POINTER (number));
   gtk_box_pack_start (GTK_BOX (box), entry, FALSE, FALSE, 0);
 
