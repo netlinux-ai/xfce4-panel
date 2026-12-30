@@ -179,15 +179,6 @@ enum
   RENAME_RIGHT_CLICK /* Ctrl+right click still opens the menu */
 };
 
-/* what the instant popup shows for a workspace without a name of its own,
- * in the order of the list in the properties dialog */
-enum
-{
-  UNNAMED_POPUP_NAME,   /* "Workspace 3" */
-  UNNAMED_POPUP_NUMBER, /* "3" */
-  UNNAMED_POPUP_NONE
-};
-
 enum
 {
   PROP_0,
@@ -297,9 +288,9 @@ pager_plugin_class_init (PagerPluginClass *klass)
                                    PROP_UNNAMED_POPUP,
                                    g_param_spec_uint ("unnamed-popup",
                                                       NULL, NULL,
-                                                      UNNAMED_POPUP_NAME,
-                                                      UNNAMED_POPUP_NONE,
-                                                      UNNAMED_POPUP_NAME,
+                                                      UNNAMED_NAME,
+                                                      UNNAMED_NOTHING,
+                                                      UNNAMED_NAME,
                                                       G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS));
 }
 
@@ -322,7 +313,7 @@ pager_plugin_init (PagerPlugin *plugin)
   plugin->rename_gesture = RENAME_OFF;
   plugin->instant_names = FALSE;
   plugin->window_dragging = TRUE;
-  plugin->unnamed_popup = UNNAMED_POPUP_NAME;
+  plugin->unnamed_popup = UNNAMED_NAME;
   plugin->pager = NULL;
   plugin->sync_idle_id = 0;
   plugin->sync_wait = TRUE;
@@ -500,6 +491,9 @@ pager_plugin_set_property (GObject *object,
 
     case PROP_UNNAMED_POPUP:
       plugin->unnamed_popup = g_value_get_uint (value);
+
+      if (plugin->pager != NULL && !plugin->miniature_view)
+        pager_buttons_set_unnamed (PAGER_BUTTONS (plugin->pager), plugin->unnamed_popup);
       break;
 
     default:
@@ -844,28 +838,18 @@ static gchar *
 pager_plugin_popup_text (PagerPlugin *plugin,
                          WnckWorkspace *workspace)
 {
-  /* libwnck's and openbox's stand-ins for a name */
-  const gchar *formats[] = { "Workspace %d", _("Workspace %d"), "desktop %d" };
   const gchar *name = wnck_workspace_get_name (workspace);
   gint number = wnck_workspace_get_number (workspace) + 1;
-  gboolean unnamed = name == NULL || *name == '\0';
 
-  for (guint i = 0; !unnamed && i < G_N_ELEMENTS (formats); i++)
-    {
-      gchar *placeholder = g_strdup_printf (formats[i], number);
-      unnamed = strcmp (name, placeholder) == 0;
-      g_free (placeholder);
-    }
-
-  if (!unnamed)
+  if (!pager_workspace_is_unnamed (name, number))
     return g_strdup (name);
 
   switch (plugin->unnamed_popup)
     {
-    case UNNAMED_POPUP_NUMBER:
+    case UNNAMED_NUMBER:
       return g_strdup_printf ("%d", number);
 
-    case UNNAMED_POPUP_NONE:
+    case UNNAMED_NOTHING:
       return NULL;
 
     default:
@@ -1390,6 +1374,7 @@ pager_plugin_screen_layout_changed (PagerPlugin *plugin,
       pager_buttons_set_n_rows (PAGER_BUTTONS (plugin->pager), plugin->rows);
       pager_buttons_set_orientation (PAGER_BUTTONS (plugin->pager), orientation);
       pager_buttons_set_numbering (PAGER_BUTTONS (plugin->pager), plugin->numbering);
+      pager_buttons_set_unnamed (PAGER_BUTTONS (plugin->pager), plugin->unnamed_popup);
       gtk_container_add (GTK_CONTAINER (plugin), plugin->pager);
     }
 
@@ -1640,6 +1625,20 @@ pager_plugin_configure_destroyed (gpointer data,
 
 
 
+/* without the instant popup the miniature view has no use for the choice */
+static void
+pager_plugin_configure_unnamed_usable (PagerPlugin *plugin,
+                                       GParamSpec *pspec,
+                                       GtkBuilder *builder)
+{
+  gboolean usable = !plugin->miniature_view || plugin->instant_names;
+
+  gtk_widget_set_sensitive (GTK_WIDGET (gtk_builder_get_object (builder, "unnamed-popup")), usable);
+  gtk_widget_set_sensitive (GTK_WIDGET (gtk_builder_get_object (builder, "unnamed-popup-label")), usable);
+}
+
+
+
 static void
 pager_plugin_configure_plugin (XfcePanelPlugin *panel_plugin)
 {
@@ -1704,7 +1703,7 @@ pager_plugin_configure_plugin (XfcePanelPlugin *panel_plugin)
 
   /* the additions only work on the miniature view */
   {
-    const gchar *switches[] = { "rename-gesture", "instant-names", "window-dragging", "unnamed-popup" };
+    const gchar *switches[] = { "rename-gesture", "instant-names", "window-dragging" };
 
     for (guint i = 0; i < G_N_ELEMENTS (switches); i++)
       {
@@ -1722,6 +1721,16 @@ pager_plugin_configure_plugin (XfcePanelPlugin *panel_plugin)
         g_free (label_id);
       }
   }
+
+  object = gtk_builder_get_object (builder, "unnamed-popup");
+  panel_return_if_fail (GTK_IS_COMBO_BOX (object));
+  g_object_bind_property (G_OBJECT (plugin), "unnamed-popup", object, "active",
+                          G_BINDING_SYNC_CREATE | G_BINDING_BIDIRECTIONAL);
+  g_signal_connect_object (plugin, "notify::miniature-view",
+                           G_CALLBACK (pager_plugin_configure_unnamed_usable), builder, 0);
+  g_signal_connect_object (plugin, "notify::instant-names",
+                           G_CALLBACK (pager_plugin_configure_unnamed_usable), builder, 0);
+  pager_plugin_configure_unnamed_usable (plugin, NULL, builder);
 
   /* signals to monitor number of workspace changes */
   g_object_set_data (G_OBJECT (builder), "panel-plugin", panel_plugin);

@@ -3,6 +3,9 @@
 
 Controls are found through AT-SPI by the text of their label. Prints null if
 the dialog is not open.
+
+With the argument "buttons", prints instead the labels of the switcher's
+buttons (its buttons view), from top to bottom and left to right.
 """
 import json
 import sys
@@ -43,6 +46,28 @@ def dialog():
                 return window
     return None
 
+
+def button_labels():
+    found = []
+    desktop = Atspi.get_desktop(0)
+    for index in range(desktop.get_child_count()):
+        app = desktop.get_child_at_index(index)
+        if not app or "xfce4-panel" not in (app.get_name() or ""):
+            continue
+        for node in walk(app):
+            if node.get_role() != Atspi.Role.TOGGLE_BUTTON or not node.get_state_set().contains(Atspi.StateType.SHOWING):
+                continue
+            for child in walk(node):
+                if child.get_role() == Atspi.Role.LABEL:
+                    box = node.get_extents(Atspi.CoordType.SCREEN)
+                    found.append((box.y, box.x, child.get_name()))
+                    break
+    return [text for _, _, text in sorted(found)]
+
+
+if sys.argv[1:] == ["buttons"]:
+    print(json.dumps(button_labels()))
+    sys.exit()
 
 window = dialog()
 if window is None:

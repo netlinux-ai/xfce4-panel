@@ -317,7 +317,6 @@
               <object class="GtkLabel" id="unnamed-popup-label">
                 <property name="mnemonic-widget">unnamed-popup</property>
                 <property name="visible">True</property>
-                <property name="sensitive" bind-source="instant-names" bind-property="active" bind-flags="sync-create">False</property>
                 <property name="can-focus">False</property>
                 <property name="margin-left">12</property>
                 <property name="label" translatable="yes">For unnamed workspaces show</property>
@@ -331,7 +330,6 @@
             <child>
               <object class="GtkComboBoxText" id="unnamed-popup">
                 <property name="visible">True</property>
-                <property name="sensitive" bind-source="instant-names" bind-property="active" bind-flags="sync-create">False</property>
                 <property name="can-focus">False</property>
                 <property name="halign">end</property>
                 <property name="active">0</property>

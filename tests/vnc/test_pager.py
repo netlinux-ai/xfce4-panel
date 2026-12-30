@@ -509,7 +509,7 @@ def test_properties_dialog():
             press("Close")
 
 
-def test_buttons_view_hides_the_additions():
+def test_buttons_view_settings():
     reset(STOCK)
     configure(miniature_view=False)
     try:
@@ -520,8 +520,16 @@ def test_buttons_view_hides_the_additions():
         assert wait_for(widgets, 10, 0.5), "properties dialog did not open"
         shown = widgets()
         shot("52-dialog-buttons-view")
-        for label in (RENAME, INSTANT, DRAGGING, UNNAMED):
+        for label in (RENAME, INSTANT, DRAGGING):
             assert label not in shown or not shown[label]["showing"], f"{label!r} shown in buttons view"
+        # the choice for unnamed workspaces applies to button labels as well
+        assert shown[UNNAMED]["showing"] and shown[UNNAMED]["sensitive"], shown[UNNAMED]
+        choose(UNNAMED, "Down")
+        assert wait_for(lambda: option("unnamed-popup") == 1, 3), option("unnamed-popup")
+        time.sleep(1)
+        shot("53-buttons-number-only")
+        labels = json.loads(session("/usr/bin/python3", "-I", WIDGETS, "buttons"))
+        assert labels == [str(i + 1) for i in range(WORKSPACES)], labels
         press("Close")
     finally:
         configure(miniature_view=True)

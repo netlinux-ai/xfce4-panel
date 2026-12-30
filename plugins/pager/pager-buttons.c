@@ -85,6 +85,7 @@ struct _PagerButtons
 
   gint rows;
   gboolean numbering;
+  guint unnamed;
   GtkOrientation orientation;
 };
 
@@ -156,6 +157,7 @@ pager_buttons_init (PagerButtons *pager)
   pager->xfw_screen = NULL;
   pager->orientation = GTK_ORIENTATION_HORIZONTAL;
   pager->numbering = FALSE;
+  pager->unnamed = UNNAMED_NAME;
   pager->buttons = NULL;
   pager->rebuild_id = 0;
 
@@ -646,11 +648,22 @@ pager_buttons_workspace_button_label (XfwWorkspace *workspace,
   monitor = panel_utils_get_monitor_at_widget (GTK_WIDGET (pager));
   number = panel_utils_get_workspace_number_for_monitor (pager->xfw_screen, monitor, workspace);
 
-  if (xfce_str_is_empty (name))
-    name = name_fallback = g_strdup_printf (_("Workspace %d"), number + 1);
+  if (pager->unnamed != UNNAMED_NAME && pager_workspace_is_unnamed (name, number + 1))
+    {
+      /* with numbering on, the number is all there is to show either way */
+      if (pager->unnamed == UNNAMED_NUMBER || pager->numbering)
+        name = name_fallback = g_strdup_printf ("%d", number + 1);
+      else
+        name = "";
+    }
+  else
+    {
+      if (xfce_str_is_empty (name))
+        name = name_fallback = g_strdup_printf (_("Workspace %d"), number + 1);
 
-  if (pager->numbering)
-    name = name_num = g_strdup_printf ("%d - %s", number + 1, name);
+      if (pager->numbering)
+        name = name_num = g_strdup_printf ("%d - %s", number + 1, name);
+    }
 
   gtk_label_set_text (GTK_LABEL (label), name);
 
@@ -758,4 +771,39 @@ pager_buttons_set_numbering (PagerButtons *pager,
 
   pager->numbering = numbering;
   pager_buttons_queue_rebuild (pager);
+}
+
+
+
+void
+pager_buttons_set_unnamed (PagerButtons *pager,
+                           guint unnamed)
+{
+  panel_return_if_fail (PAGER_IS_BUTTONS (pager));
+
+  if (pager->unnamed == unnamed)
+    return;
+
+  pager->unnamed = unnamed;
+  pager_buttons_queue_rebuild (pager);
+}
+
+
+
+gboolean
+pager_workspace_is_unnamed (const gchar *name,
+                            gint number)
+{
+  /* the stand-ins of the toolkits and of openbox */
+  const gchar *formats[] = { "Workspace %d", _("Workspace %d"), "desktop %d" };
+  gboolean unnamed = xfce_str_is_empty (name);
+
+  for (guint i = 0; !unnamed && i < G_N_ELEMENTS (formats); i++)
+    {
+      gchar *placeholder = g_strdup_printf (formats[i], number);
+      unnamed = strcmp (name, placeholder) == 0;
+      g_free (placeholder);
+    }
+
+  return unnamed;
 }

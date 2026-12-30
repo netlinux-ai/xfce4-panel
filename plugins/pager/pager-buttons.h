@@ -29,6 +29,20 @@ G_BEGIN_DECLS
 #define PAGER_TYPE_BUTTONS (pager_buttons_get_type ())
 G_DECLARE_FINAL_TYPE (PagerButtons, pager_buttons, PAGER, BUTTONS, XfcePanelPlugin)
 
+/* what a workspace without a name of its own shows, in the order of the list
+ * in the properties dialog */
+enum
+{
+  UNNAMED_NAME,   /* "Workspace 3" */
+  UNNAMED_NUMBER, /* "3" */
+  UNNAMED_NOTHING
+};
+
+/* whether a name is only a stand-in for one; number counts from 1 */
+gboolean
+pager_workspace_is_unnamed (const gchar *name,
+                            gint number);
+
 void
 pager_buttons_register_type (XfcePanelTypeModule *type_module);
 
@@ -46,6 +60,10 @@ pager_buttons_set_n_rows (PagerButtons *pager,
 void
 pager_buttons_set_numbering (PagerButtons *pager,
                              gboolean numbering);
+
+void
+pager_buttons_set_unnamed (PagerButtons *pager,
+                           guint unnamed);
 
 G_END_DECLS
 

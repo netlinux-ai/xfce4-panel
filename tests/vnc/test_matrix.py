@@ -10,6 +10,7 @@ A case collects all its failures before reporting, so a broken interaction
 shows as a pattern across the matrix. Arguments select cases by substring.
 """
 import itertools
+import json
 import os
 import sys
 import time
@@ -364,6 +365,50 @@ def buttons_view_case(check):
     key("Escape")
 
 
+def button_labels():
+    return json.loads(session("/usr/bin/python3", "-I", pager.WIDGETS, "buttons"))
+
+
+def button_label_case(unnamed, numbering):
+    def case(check):
+        STANDARD.apply()
+        clean(dict(pager.STOCK, **{"unnamed-popup": unnamed}))
+        configure(miniature_view=False, numbering=numbering)
+        try:
+            # one named, one with openbox's stand-in, one blank, the rest default
+            set_names(["Workspace 1", "Workspace 2", "Bible", "desktop 4", ""]
+                      + [default_name(i) for i in range(5, 8)])
+
+            def expected(number, name):
+                stand_in = name in ("", default_name(number - 1), f"desktop {number}")
+                if stand_in and unnamed == 1:
+                    return str(number)
+                if stand_in and unnamed == 2:
+                    return str(number) if numbering else ""
+                name = name or default_name(number - 1)
+                return f"{number} - {name}" if numbering else name
+
+            def wanted():
+                return [expected(i + 1, name) for i, name in enumerate(all_names()[:8])]
+
+            time.sleep(2)
+            check(wait_for(lambda: button_labels() == wanted(), 5, 0.5), f"labels {button_labels()}, not {wanted()}")
+            shot(f"buttons-unnamed-{unnamed}-numbering-{int(numbering)}")
+            # the choice applies at once, without switching views
+            configure(unnamed_popup=(unnamed + 1) % 3)
+            unnamed_after = (unnamed + 1) % 3
+            time.sleep(1.5)
+            label = button_labels()[1]
+            bare = "2 - Workspace 2" if numbering else "Workspace 2"
+            after = {0: bare, 1: "2", 2: "2" if numbering else ""}[unnamed_after]
+            check(label == after, f"after changing the choice: {label!r}, not {after!r}")
+        finally:
+            configure(miniature_view=True, numbering=False)
+            time.sleep(2)
+
+    return case
+
+
 def rename_off_with_box_open(check):
     STANDARD.apply()
     clean(ENABLED)
@@ -430,6 +475,9 @@ def first_release_switch_is_carried_over(check):
 
 
 def other_cases():
+    for unnamed, numbering in itertools.product(UNNAMED, (False, True)):
+        yield (f"other buttons view labels unnamed={UNNAMED[unnamed]} numbering={int(numbering)}",
+               button_label_case(unnamed, numbering))
     for scrolling, wrap in itertools.product((True, False), repeat=2):
         yield f"other scrolling={int(scrolling)} wrap={int(wrap)}", scrolling_case(scrolling, wrap)
     yield "other quick clicks on two cells", quick_clicks_on_two_cells
