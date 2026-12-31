@@ -29,8 +29,8 @@ tests/vnc/run.sh
 
 The script copies the files tracked by git (including uncommitted changes to
 them) to a new work directory, builds and installs into a private prefix there,
-and runs four suites. Exit status 0 means all passed. A full run takes in the
-order of 20 minutes, most of it the `matrix` suite.
+and runs four suites. Exit status 0 means all passed. A full run takes about
+40 minutes for one window manager, most of it the `matrix` suite.
 
 | Variable | Effect |
 |---|---|
@@ -79,7 +79,7 @@ Each suite gets a new home directory, so no settings carry over between suites.
 
 ## What is tested
 
-107 tests and cases in all.
+117 tests and cases in all.
 
 ### `panel`: the panel itself (5)
 
@@ -142,7 +142,7 @@ and each gesture renames.
 - turning renaming off with the box open closes it;
 - turning the instant label off while it is showing removes it.
 
-### `behaviour`: the switcher in use (14)
+### `behaviour`: the switcher in use (24)
 
 | Case | Checks |
 |---|---|
@@ -160,6 +160,15 @@ and each gesture renames.
 | miniature names of removed workspaces are kept | Saved names survive reducing and restoring the count |
 | miniature restart with box and popup open | The panel restarts cleanly |
 | miniature workspace settings button | The button opens something (the settings or an error) |
+| move windows and name | Ctrl+drag takes every window and the saved name; stacking order and minimised state kept; current workspace unchanged; with dragging on and off |
+| move between rows and back | Cells in different rows, in both directions; unnamed stays unnamed |
+| move refused onto a workspace with windows | Nothing moves |
+| move refused onto a named workspace | An empty workspace with a name is not overwritten |
+| move cancelled by letting go elsewhere | Below or beside the switcher, or on the starting cell |
+| move leaves windows on all workspaces | Sticky windows stay |
+| move label while dragging | Says where it will go or that the cell is in use, with the instant label on or off |
+| move off by default | Ctrl+drag moves nothing until the setting is on |
+| move keeps the saved name across a restart | The name is restored on the new workspace |
 
 ## Coverage
 

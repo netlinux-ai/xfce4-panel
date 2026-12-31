@@ -63,12 +63,14 @@ renaming) and choose **Properties**.
 | Show the name as soon as the pointer is over it | off, on | A name label appears at once, also while you drag a window onto the switcher from the taskbar, instead of the delayed tooltip. |
 | Drag windows within the switcher | on, off | Turn off if you move windows by dragging them to the switcher from elsewhere and do not want to drag the little window outlines by accident. |
 | For unnamed workspaces show | Workspace and number, Number only, Nothing | What an unnamed workspace is called in the name label and on the buttons. |
+| Ctrl+drag a workspace to move it to an empty one | off, on | Hold Ctrl and drag one cell onto another: all its windows, minimised ones too, and its name move there. Refused if the destination has windows or a name. Windows shown on all workspaces stay. Release outside the switcher to cancel. |
 
-- The first three apply to the **miniature view**. The last also applies to the
-  **buttons view**; in the miniature view it needs the instant name label.
+- "For unnamed workspaces show" applies to the **buttons view** too; in the
+  miniature view it needs the instant name label. The other settings in this
+  table apply to the **miniature view** only.
 - While renaming is on, names are saved in the panel's settings and put back in
   the next session.
-- Renaming and the miniature view need X11.
+- Renaming, moving and the miniature view need X11.
 
 ### Panel autohide timing
 
