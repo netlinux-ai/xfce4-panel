@@ -199,6 +199,7 @@ Notes on reading the figures:
 
 ## Not tested
 
+- The pointer shape while moving a workspace (the VNC server cannot report it)
 - Multiple monitors
 - The Deskbar panel mode
 - Right-to-left layouts

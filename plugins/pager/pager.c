@@ -932,10 +932,11 @@ pager_plugin_workspace_is_free (PagerPlugin *plugin,
 
 
 /* The pointer while a workspace is being moved: a closed hand, or "not allowed"
- * over a cell that is in use. The window is the one holding the pointer grab, so
- * its cursor also shows outside the switcher. */
+ * over a cell that is in use. It is set by holding a grab for the drag, since a
+ * window's own cursor is not reliably updated while the pointer is outside it. */
 static void
 pager_plugin_move_cursor (PagerPlugin *plugin,
+                          const GdkEvent *event,
                           GdkWindow *window,
                           gint target)
 {
@@ -949,8 +950,17 @@ pager_plugin_move_cursor (PagerPlugin *plugin,
   cursor = gdk_cursor_new_from_name (display, refused ? "not-allowed" : "grabbing");
   if (cursor == NULL)
     cursor = gdk_cursor_new_for_display (display, refused ? GDK_X_CURSOR : GDK_FLEUR);
-  gdk_window_set_cursor (window, cursor);
+  gdk_seat_grab (gdk_device_get_seat (gdk_event_get_device (event)), window,
+                 GDK_SEAT_CAPABILITY_ALL_POINTING, FALSE, cursor, event, NULL, NULL);
   g_object_unref (cursor);
+}
+
+
+
+static void
+pager_plugin_move_done (const GdkEvent *event)
+{
+  gdk_seat_ungrab (gdk_device_get_seat (gdk_event_get_device (event)));
 }
 
 
@@ -1127,7 +1137,7 @@ pager_plugin_motion (GtkWidget *widget,
                      PagerPlugin *plugin)
 {
   if (plugin->move_from >= 0)
-    pager_plugin_move_cursor (plugin, event->window,
+    pager_plugin_move_cursor (plugin, (const GdkEvent *) event, event->window,
                               pager_plugin_cell_under (plugin, event->x, event->y));
 
   pager_plugin_show_name (plugin, event->x, event->y);
@@ -1279,7 +1289,7 @@ pager_plugin_button_press (GtkWidget *widget,
   pager_plugin_hide_name (plugin);
   number = pager_plugin_workspace_at (plugin, event->x, event->y);
   if (plugin->move_from >= 0)     /* its release never came */
-    gdk_window_set_cursor (event->window, NULL);
+    pager_plugin_move_done ((const GdkEvent *) event);
   plugin->move_from = -1;
 
   if (plugin->move_workspaces && event->button == 1
@@ -1290,7 +1300,7 @@ pager_plugin_button_press (GtkWidget *widget,
           plugin->move_from = number;
           plugin->pressed_workspace = plugin->last_pressed = plugin->double_clicked = -1;
           if (number >= 0)
-            pager_plugin_move_cursor (plugin, event->window, number);
+            pager_plugin_move_cursor (plugin, (const GdkEvent *) event, event->window, number);
         }
 
       /* libwnck does not get to see this drag */
@@ -1358,7 +1368,7 @@ pager_plugin_button_release (GtkWidget *widget,
       gint from = plugin->move_from;
 
       plugin->move_from = -1;
-      gdk_window_set_cursor (event->window, NULL);
+      pager_plugin_move_done ((const GdkEvent *) event);
       pager_plugin_hide_name (plugin);
       pager_plugin_move_workspace (plugin, from,
                                    pager_plugin_cell_under (plugin, event->x, event->y));
