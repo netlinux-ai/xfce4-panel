@@ -10,7 +10,7 @@
 #   ninja -C build install). Override with PANEL_PREFIX.
 #
 # Connect with an SSH tunnel, then point a VNC viewer at localhost:5907:
-#   ssh -L 5907:localhost:5907 dev
+#   ssh -L 5907:localhost:5907 <host>
 #
 # PANEL_WM selects the window manager: xfwm4 (default) or an openbox binary.
 #

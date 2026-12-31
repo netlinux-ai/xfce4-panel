@@ -2,7 +2,7 @@
 # Run xfce4-panel inside a nested Xephyr window at 960x540.
 #
 # Usage: xephyr-panel.sh [command...]
-#   Default command is the panel binary built in /Data/xfce4-panel
+#   Default command is the panel binary in build/ next to this script
 #   (override with PANEL_BIN). Any arguments replace the command.
 #   For a panel installed to a private prefix (e.g. ~/panel-test):
 #     P=$HOME/panel-test XDG_DATA_DIRS=$P/share:/usr/share \
@@ -16,7 +16,7 @@
 set -eu
 
 SIZE=960x540
-PANEL_BIN=${PANEL_BIN:-/Data/xfce4-panel/build/panel/xfce4-panel}
+PANEL_BIN=${PANEL_BIN:-$(cd "$(dirname "$0")" && pwd)/build/panel/xfce4-panel}
 
 # Pick the first spare display number from :6 upward.
 DISPLAY_NUM=6
@@ -71,6 +71,7 @@ echo "Xephyr $TEST_DISPLAY at $SIZE, DPI $DPI (pid $XEPHYR_PID), HOME=$TEST_HOME
 EXTRA_ENV=()
 [ -n "${XDG_DATA_DIRS:-}" ] && EXTRA_ENV+=("XDG_DATA_DIRS=$XDG_DATA_DIRS")
 [ -n "${XDG_CONFIG_DIRS:-}" ] && EXTRA_ENV+=("XDG_CONFIG_DIRS=$XDG_CONFIG_DIRS")
+[ -n "${LD_LIBRARY_PATH:-}" ] && EXTRA_ENV+=("LD_LIBRARY_PATH=$LD_LIBRARY_PATH")
 
 # Run the command inside the nested display with isolated HOME/XDG/D-Bus.
 setsid env -i \

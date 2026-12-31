@@ -1,8 +1,8 @@
 #!/bin/bash
 # Build xfce4-panel from scratch and test it in a dedicated TightVNC desktop.
 #
-# Runs entirely on the machine it is started on (intended: a shell on `dev`):
-#   ~/xfce4-panel/tests/vnc/run.sh
+# Runs entirely on the machine it is started on (see docs/TESTING.md):
+#   tests/vnc/run.sh
 #
 # Needs no X server or user: everything happens on a virtual VNC display.
 #
