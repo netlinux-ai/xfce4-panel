@@ -142,6 +142,7 @@ struct _PagerPlugin
   gboolean instant_names;
   gboolean window_dragging;
   guint unnamed_popup;
+  gboolean move_workspaces;
 
   /* synchronize plugin with master plugin which manages workspace layout */
   guint sync_idle_id;
@@ -158,6 +159,9 @@ struct _PagerPlugin
 
   /* cell in which the left button went down */
   gint pressed_workspace;
+
+  /* cell being Ctrl+dragged to move its workspace, or -1 */
+  gint move_from;
 
   /* telling which clicks rename */
   guint renaming_button;
@@ -190,7 +194,8 @@ enum
   PROP_RENAME_GESTURE,
   PROP_INSTANT_NAMES,
   PROP_WINDOW_DRAGGING,
-  PROP_UNNAMED_POPUP
+  PROP_UNNAMED_POPUP,
+  PROP_MOVE_WORKSPACES
 };
 
 static GSList *plugin_list = NULL;
@@ -285,6 +290,13 @@ pager_plugin_class_init (PagerPluginClass *klass)
                                                          G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS));
 
   g_object_class_install_property (gobject_class,
+                                   PROP_MOVE_WORKSPACES,
+                                   g_param_spec_boolean ("move-workspaces",
+                                                         NULL, NULL,
+                                                         FALSE,
+                                                         G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS));
+
+  g_object_class_install_property (gobject_class,
                                    PROP_UNNAMED_POPUP,
                                    g_param_spec_uint ("unnamed-popup",
                                                       NULL, NULL,
@@ -314,10 +326,12 @@ pager_plugin_init (PagerPlugin *plugin)
   plugin->instant_names = FALSE;
   plugin->window_dragging = TRUE;
   plugin->unnamed_popup = UNNAMED_NAME;
+  plugin->move_workspaces = FALSE;
   plugin->pager = NULL;
   plugin->sync_idle_id = 0;
   plugin->sync_wait = TRUE;
 #ifdef ENABLE_X11
+  plugin->move_from = -1;
 #if WNCK_CHECK_VERSION(43, 0, 0)
   if (WINDOWING_IS_X11 ())
     plugin->wnck_handle = wnck_handle_new (WNCK_CLIENT_TYPE_PAGER);
@@ -379,6 +393,10 @@ pager_plugin_get_property (GObject *object,
 
     case PROP_UNNAMED_POPUP:
       g_value_set_uint (value, plugin->unnamed_popup);
+      break;
+
+    case PROP_MOVE_WORKSPACES:
+      g_value_set_boolean (value, plugin->move_workspaces);
       break;
 
     default:
@@ -494,6 +512,10 @@ pager_plugin_set_property (GObject *object,
 
       if (plugin->pager != NULL && !plugin->miniature_view)
         pager_buttons_set_unnamed (PAGER_BUTTONS (plugin->pager), plugin->unnamed_popup);
+      break;
+
+    case PROP_MOVE_WORKSPACES:
+      plugin->move_workspaces = g_value_get_boolean (value);
       break;
 
     default:
@@ -699,42 +721,41 @@ pager_plugin_restore_names (gpointer data)
 
 
 
+/* Set the names of one or more workspaces; "" restores the default. All in one
+ * write, see pager_plugin_write_names(). */
 static void
 pager_plugin_rename (PagerPlugin *plugin,
-                     guint number,
-                     const gchar *text)
+                     const gint *numbers,
+                     const gchar *const *texts,
+                     guint n_renamed)
 {
-  XfconfChannel *channel;
-  GPtrArray *names, *store;
-  gchar **saved;
-  gchar *name = g_strstrip (g_strdup (text));
+  XfconfChannel *channel = pager_plugin_names_channel (plugin);
+  GPtrArray *names = pager_plugin_current_names (plugin);
+  GPtrArray *store = g_ptr_array_new_with_free_func (g_free);
+  gchar **saved = xfconf_channel_get_string_list (channel, NAMES_PROPERTY);
+  guint n_saved = saved != NULL ? g_strv_length (saved) : 0;
 
-  names = pager_plugin_current_names (plugin);
-  if (number >= names->len)
+  /* the saved list keeps entries of workspaces that do not currently exist */
+  for (guint i = 0; i < MAX (names->len, n_saved); i++)
+    g_ptr_array_add (store, g_strdup (i < n_saved ? saved[i] : ""));
+
+  for (guint i = 0; i < n_renamed; i++)
     {
-      g_ptr_array_free (names, TRUE);
-      g_free (name);
-      return;
+      guint number = numbers[i];
+      gchar *name;
+
+      if (numbers[i] < 0 || number >= names->len)
+        continue;
+
+      name = g_strstrip (g_strdup (texts[i]));
+      g_free (g_ptr_array_index (names, number));
+      g_ptr_array_index (names, number) =
+        *name != '\0' ? g_strdup (name) : g_strdup_printf (_("Workspace %d"), number + 1);
+      g_free (g_ptr_array_index (store, number));
+      g_ptr_array_index (store, number) = name;
     }
 
-  g_free (g_ptr_array_index (names, number));
-  g_ptr_array_index (names, number) =
-    *name != '\0' ? g_strdup (name) : g_strdup_printf (_("Workspace %d"), number + 1);
   pager_plugin_write_names (names);
-
-  /* update the saved list, keeping entries of workspaces that do not currently exist */
-  channel = pager_plugin_names_channel (plugin);
-  saved = xfconf_channel_get_string_list (channel, NAMES_PROPERTY);
-  store = g_ptr_array_new ();
-  for (guint i = 0; i < MAX (names->len, saved != NULL ? g_strv_length (saved) : 0); i++)
-    {
-      if (i == number)
-        g_ptr_array_add (store, name);
-      else if (saved != NULL && i < g_strv_length (saved))
-        g_ptr_array_add (store, saved[i]);
-      else
-        g_ptr_array_add (store, (gpointer) "");
-    }
   g_ptr_array_add (store, NULL);
   xfconf_channel_set_string_list (channel, NAMES_PROPERTY, (const gchar *const *) store->pdata);
 
@@ -742,7 +763,6 @@ pager_plugin_rename (PagerPlugin *plugin,
   g_ptr_array_free (names, TRUE);
   g_strfreev (saved);
   g_object_unref (channel);
-  g_free (name);
 }
 
 
@@ -751,9 +771,10 @@ static void
 pager_plugin_rename_activate (GtkEntry *entry,
                               PagerPlugin *plugin)
 {
-  guint number = GPOINTER_TO_UINT (g_object_get_data (G_OBJECT (entry), "workspace-number"));
+  gint number = GPOINTER_TO_UINT (g_object_get_data (G_OBJECT (entry), "workspace-number"));
+  const gchar *text = gtk_entry_get_text (entry);
 
-  pager_plugin_rename (plugin, number, gtk_entry_get_text (entry));
+  pager_plugin_rename (plugin, &number, &text, 1);
   gtk_widget_destroy (plugin->rename_window);
 }
 
@@ -860,6 +881,114 @@ pager_plugin_popup_text (PagerPlugin *plugin,
 
 
 
+/* Like pager_plugin_workspace_at(), but -1 outside the switcher instead of the
+ * nearest cell, so that letting go elsewhere cancels a move */
+static gint
+pager_plugin_cell_under (PagerPlugin *plugin,
+                         gdouble x,
+                         gdouble y)
+{
+  if (x < 0 || y < 0
+      || x >= gtk_widget_get_allocated_width (plugin->pager)
+      || y >= gtk_widget_get_allocated_height (plugin->pager))
+    return -1;
+
+  return pager_plugin_workspace_at (plugin, x, y);
+}
+
+
+
+/* whether a window belongs to this workspace only; those on all workspaces do not */
+static gboolean
+pager_plugin_window_is_on (WnckWindow *window,
+                           WnckWorkspace *workspace)
+{
+  WnckWindowType type = wnck_window_get_window_type (window);
+
+  return type != WNCK_WINDOW_DESKTOP && type != WNCK_WINDOW_DOCK
+         && wnck_window_get_workspace (window) == workspace;
+}
+
+
+
+/* nothing to disturb: no windows and no name of its own */
+static gboolean
+pager_plugin_workspace_is_free (PagerPlugin *plugin,
+                                WnckWorkspace *workspace)
+{
+  WnckScreen *screen = wnck_handle_get_default_screen (plugin->wnck_handle);
+
+  if (!pager_workspace_is_unnamed (wnck_workspace_get_name (workspace),
+                                   wnck_workspace_get_number (workspace) + 1))
+    return FALSE;
+
+  for (GList *lp = wnck_screen_get_windows_stacked (screen); lp != NULL; lp = lp->next)
+    if (pager_plugin_window_is_on (lp->data, workspace))
+      return FALSE;
+
+  return TRUE;
+}
+
+
+
+/* what the label says while a workspace is being dragged over a cell */
+static gchar *
+pager_plugin_move_text (PagerPlugin *plugin,
+                        gint target)
+{
+  WnckScreen *screen = wnck_handle_get_default_screen (plugin->wnck_handle);
+  WnckWorkspace *from = wnck_screen_get_workspace (screen, plugin->move_from);
+  WnckWorkspace *to = target >= 0 ? wnck_screen_get_workspace (screen, target) : NULL;
+
+  if (from == NULL)
+    return NULL;
+
+  if (to == NULL || to == from)
+    return g_strdup_printf (_("Moving \"%s\""), wnck_workspace_get_name (from));
+
+  if (!pager_plugin_workspace_is_free (plugin, to))
+    return g_strdup_printf (_("\"%s\" is in use"), wnck_workspace_get_name (to));
+
+  return g_strdup_printf (_("Move \"%s\" to workspace %d"),
+                          wnck_workspace_get_name (from), target + 1);
+}
+
+
+
+/* all windows of one workspace, and its name, to a free one */
+static void
+pager_plugin_move_workspace (PagerPlugin *plugin,
+                             gint from_number,
+                             gint to_number)
+{
+  WnckScreen *screen = wnck_handle_get_default_screen (plugin->wnck_handle);
+  WnckWorkspace *from = wnck_screen_get_workspace (screen, from_number);
+  WnckWorkspace *to = to_number >= 0 ? wnck_screen_get_workspace (screen, to_number) : NULL;
+  const gchar *name;
+
+  if (from == NULL || to == NULL || from == to
+      || !pager_plugin_workspace_is_free (plugin, to))
+    return;
+
+  /* bottom to top: window managers raise what they move, so the order is kept */
+  for (GList *lp = wnck_screen_get_windows_stacked (screen); lp != NULL; lp = lp->next)
+    if (pager_plugin_window_is_on (lp->data, from))
+      wnck_window_move_to_workspace (lp->data, to);
+
+  name = wnck_workspace_get_name (from);
+  if (!pager_workspace_is_unnamed (name, from_number + 1))
+    {
+      gchar *moved = g_strdup (name);
+      const gint numbers[] = { to_number, from_number };
+      const gchar *texts[] = { moved, "" };
+
+      pager_plugin_rename (plugin, numbers, texts, 2);
+      g_free (moved);
+    }
+}
+
+
+
 /* Our own label instead of a GTK tooltip, which cannot be shown without delay */
 static void
 pager_plugin_show_name (PagerPlugin *plugin,
@@ -872,15 +1001,19 @@ pager_plugin_show_name (PagerPlugin *plugin,
   GtkRequisition size;
   gint number, origin_x, origin_y, pos_x, pos_y, width, height;
 
-  if (!plugin->instant_names)
+  if (plugin->move_from >= 0)
+    text = pager_plugin_move_text (plugin, pager_plugin_cell_under (plugin, x, y));
+  else if (plugin->instant_names)
+    {
+      number = pager_plugin_workspace_at (plugin, x, y);
+      if (number >= 0)
+        workspace = wnck_screen_get_workspace (wnck_handle_get_default_screen (plugin->wnck_handle), number);
+
+      if (workspace != NULL && plugin->rename_window == NULL)
+        text = pager_plugin_popup_text (plugin, workspace);
+    }
+  else
     return;
-
-  number = pager_plugin_workspace_at (plugin, x, y);
-  if (number >= 0)
-    workspace = wnck_screen_get_workspace (wnck_handle_get_default_screen (plugin->wnck_handle), number);
-
-  if (workspace != NULL && plugin->rename_window == NULL)
-    text = pager_plugin_popup_text (plugin, workspace);
 
   if (text == NULL)
     {
@@ -1117,6 +1250,20 @@ pager_plugin_button_press (GtkWidget *widget,
 
   pager_plugin_hide_name (plugin);
   number = pager_plugin_workspace_at (plugin, event->x, event->y);
+  plugin->move_from = -1;
+
+  if (plugin->move_workspaces && event->button == 1
+      && (event->state & GDK_CONTROL_MASK) != 0)
+    {
+      if (event->type == GDK_BUTTON_PRESS)
+        {
+          plugin->move_from = number;
+          plugin->pressed_workspace = plugin->last_pressed = plugin->double_clicked = -1;
+        }
+
+      /* libwnck does not get to see this drag */
+      return TRUE;
+    }
 
   if (pager_plugin_is_rename_click (plugin, event))
     {
@@ -1173,6 +1320,17 @@ pager_plugin_button_release (GtkWidget *widget,
 
   if (event->button != 1)
     return FALSE;
+
+  if (plugin->move_from >= 0)
+    {
+      gint from = plugin->move_from;
+
+      plugin->move_from = -1;
+      pager_plugin_hide_name (plugin);
+      pager_plugin_move_workspace (plugin, from,
+                                   pager_plugin_cell_under (plugin, event->x, event->y));
+      return TRUE;
+    }
 
   number = pager_plugin_workspace_at (plugin, event->x, event->y);
   if (plugin->double_clicked >= 0)
@@ -1462,6 +1620,7 @@ pager_plugin_construct (XfcePanelPlugin *panel_plugin)
     { "instant-names", G_TYPE_BOOLEAN },
     { "window-dragging", G_TYPE_BOOLEAN },
     { "unnamed-popup", G_TYPE_UINT },
+    { "move-workspaces", G_TYPE_BOOLEAN },
     { NULL }
   };
 
@@ -1703,7 +1862,8 @@ pager_plugin_configure_plugin (XfcePanelPlugin *panel_plugin)
 
   /* the additions only work on the miniature view */
   {
-    const gchar *switches[] = { "rename-gesture", "instant-names", "window-dragging" };
+    const gchar *switches[] = { "rename-gesture", "instant-names", "window-dragging",
+                                "move-workspaces" };
 
     for (guint i = 0; i < G_N_ELEMENTS (switches); i++)
       {

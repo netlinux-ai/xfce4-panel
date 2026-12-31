@@ -5,19 +5,22 @@
              workspaces and rows changing, a vertical panel, scrolling
   miniature  the rename box losing focus, workspaces disappearing, the panel
              restarting with things open, the workspace settings button
+  move       Ctrl+dragging a workspace's windows and name to another
 
 Arguments select cases by substring.
 """
 import json
 import os
+import subprocess
 import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))     # run with -I
 import test_matrix as matrix                                        # noqa: E402
 import test_pager as pager                                          # noqa: E402
+from Xlib.protocol import event                                  # noqa: E402
 from test_matrix import STANDARD, Layout, all_names, box_titles, clean, scroll  # noqa: E402
-from test_pager import (ENABLED, click, configure, current_workspace, default_name,  # noqa: E402
+from test_pager import (ENABLED, X, click, configure, current_workspace, default_name,  # noqa: E402
                         key, move, new_windows, panel_windows, quiet_windows, session,
                         set_names, shot, switch_to, wait_for, xfconf)
 
@@ -248,6 +251,207 @@ def workspace_settings_button(check):
             pager.press("Close")
 
 
+# --- moving a workspace --------------------------------------------------
+
+class Windows:
+    """Some xterms on a workspace, the first of them the lowest."""
+
+    def __init__(self, workspace, *titles):
+        self.workspace_number, self.titles = workspace, titles
+
+    def __enter__(self):
+        self.processes, self.ids = [], {}
+        switch_to(self.workspace_number)
+        for index, name in enumerate(self.titles):
+            self.processes.append(subprocess.Popen(
+                ["xterm", "-title", name, "-geometry", f"40x8+{100 + 60 * index}+{150 + 60 * index}",
+                 "-e", "sleep", "600"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+            found = wait_for(lambda: [line.split()[0] for line in pager.run("wmctrl", "-l").splitlines()
+                                      if line.endswith(" " + name)])
+            assert found, f"no window {name}"
+            self.ids[name] = int(found[0], 16)
+            time.sleep(0.5)
+        return self
+
+    def on(self, name):
+        return pager.cardinal(pager.d.create_resource_object("window", self.ids[name]), "_NET_WM_DESKTOP")
+
+    def where(self):
+        return [self.on(name) for name in self.titles]
+
+    def stacking(self):
+        """Titles from the bottom up."""
+        prop = pager.root.get_full_property(pager.d.intern_atom("_NET_CLIENT_LIST_STACKING"), X.AnyPropertyType)
+        names_by_id = {window: name for name, window in self.ids.items()}
+        return [names_by_id[w] for w in prop.value if w in names_by_id]
+
+    def state(self, name):
+        prop = pager.d.create_resource_object("window", self.ids[name]).get_full_property(
+            pager.d.intern_atom("_NET_WM_STATE"), X.AnyPropertyType)
+        return [pager.d.get_atom_name(atom) for atom in prop.value] if prop else []
+
+    def minimise(self, name):
+        window = pager.d.create_resource_object("window", self.ids[name])
+        message = event.ClientMessage(window=window, client_type=pager.d.intern_atom("WM_CHANGE_STATE"),
+                                      data=(32, [3, 0, 0, 0, 0]))
+        pager.root.send_event(message, event_mask=X.SubstructureRedirectMask | X.SubstructureNotifyMask)
+        pager.d.sync()
+        assert wait_for(lambda: "_NET_WM_STATE_HIDDEN" in self.state(name), 5), "not minimised"
+
+    def __exit__(self, *exc):
+        for process in self.processes:
+            process.kill()
+            process.wait()
+        time.sleep(0.5)
+
+
+def ctrl_drag(start, end, during=None):
+    control = pager.d.keysym_to_keycode(pager.XK.XK_Control_L)
+    pager.fake(X.KeyPress, control)
+    try:
+        return pager.drag(start, end, during)
+    finally:
+        pager.fake(X.KeyRelease, control)
+        time.sleep(0.5)
+
+
+def named(*pairs):
+    wanted = [default_name(i) for i in range(8)]
+    for number, name in pairs:
+        wanted[number] = name
+    return wanted
+
+
+def current_names():
+    return all_names()[:8]
+
+
+def move_setup(options=ENABLED):
+    STANDARD.apply()
+    clean(options)
+
+
+def move_everything(check):
+    for dragging in (False, True):
+        move_setup(dict(ENABLED, **{"window-dragging": dragging}))
+        with Windows(0, "low", "middle", "top") as windows:
+            set_names(named((0, "Media")))
+            windows.minimise("middle")
+            switch_to(2)
+            before = windows.stacking()
+            ctrl_drag(STANDARD.cell(0), STANDARD.cell(5))
+            tag = f"dragging={int(dragging)}:"
+            check(wait_for(lambda: windows.where() == [5, 5, 5], 5), f"{tag} windows on {windows.where()}")
+            check(wait_for(lambda: current_names() == named((5, "Media")), 5), f"{tag} names {current_names()}")
+            check(current_workspace() == 2, f"{tag} current workspace became {current_workspace()}")
+            check(windows.stacking() == before, f"{tag} stacking {windows.stacking()}, was {before}")
+            check("_NET_WM_STATE_HIDDEN" in windows.state("middle"), f"{tag} minimised window restored")
+            saved = xfconf("-p", "/plugins/plugin-1/workspace-names").split("\n")
+            check(saved[5:6] == ["Media"] and saved[0] == "", f"{tag} saved names {saved}")
+            switch_to(5)
+            shot(f"move-dragging-{int(dragging)}")
+
+
+def move_between_rows_and_back(check):
+    move_setup()
+    with Windows(6, "one") as windows:
+        switch_to(0)
+        for source, target in ((6, 1), (1, 0), (0, 7)):
+            ctrl_drag(STANDARD.cell(source), STANDARD.cell(target))
+            check(wait_for(lambda: windows.where() == [target], 5), f"{source} to {target}: on {windows.where()}")
+        check(current_names() == named(), f"unnamed workspaces got names: {current_names()}")
+
+
+def move_refused_when_occupied(check):
+    move_setup()
+    with Windows(0, "mover") as mover, Windows(3, "resident") as resident:
+        set_names(named((0, "Media")))
+        switch_to(0)
+        ctrl_drag(STANDARD.cell(0), STANDARD.cell(3))
+        check(mover.where() == [0] and resident.where() == [3], f"moved: {mover.where()} {resident.where()}")
+        check(current_names() == named((0, "Media")), f"names {current_names()}")
+
+
+def move_refused_when_named(check):
+    move_setup()
+    with Windows(0, "mover") as mover:
+        wanted = named((0, "Media"), (3, "Phone"))
+        set_names(wanted)
+        ctrl_drag(STANDARD.cell(0), STANDARD.cell(3))
+        check(mover.where() == [0], f"moved onto a named workspace: {mover.where()}")
+        check(current_names() == wanted, f"names {current_names()}")
+
+
+def move_cancelled(check):
+    move_setup()
+    with Windows(1, "mover") as mover:
+        set_names(named((1, "Media")))
+        switch_to(0)
+        below = (STANDARD.cell(2)[0], STANDARD.size + 60)
+        beside = (int(STANDARD.width) + 200, STANDARD.cell(2)[1])
+        for where, end in (("below", below), ("beside", beside), ("on itself", STANDARD.cell(1))):
+            ctrl_drag(STANDARD.cell(1), end)
+            check(mover.where() == [1], f"let go {where}: window on {mover.where()}")
+            check(current_names() == named((1, "Media")), f"let go {where}: names {current_names()}")
+            check(current_workspace() == 0, f"let go {where}: switched to {current_workspace()}")
+
+
+def windows_on_all_workspaces_stay(check):
+    move_setup()
+    with Windows(0, "mover", "sticky") as windows:
+        pager.run("wmctrl", "-i", "-r", hex(windows.ids["sticky"]), "-t", "-1")
+        assert wait_for(lambda: windows.on("sticky") == 0xFFFFFFFF, 5), "not on all workspaces"
+        ctrl_drag(STANDARD.cell(0), STANDARD.cell(4))
+        check(wait_for(lambda: windows.on("mover") == 4, 5), f"mover on {windows.on('mover')}")
+        check(windows.on("sticky") == 0xFFFFFFFF, f"sticky window moved to {windows.on('sticky')}")
+
+
+def move_label(check):
+    for instant in (True, False):
+        move_setup(dict(ENABLED, **{"instant-names": instant}))
+        with Windows(0, "mover"), Windows(3, "resident"):
+            set_names(named((0, "Media")))
+            switch_to(0)
+            for target, text in ((5, 'Move "Media" to workspace 6'), (3, '"Workspace 4" is in use'),
+                                 (0, 'Moving "Media"')):
+                before = quiet_windows()
+                seen = []
+
+                def during():
+                    seen.extend(pager.title(w) for w in panel_windows() - before)
+                    shot(f"move-label-{int(instant)}-{target}")
+                    # cancel: out of the switcher before letting go
+                    move((STANDARD.cell(target)[0], STANDARD.size + 80))
+
+                ctrl_drag(STANDARD.cell(0), STANDARD.cell(target), during)
+                check(text in seen, f"instant={int(instant)} over {target}: label {seen}, expected {text!r}")
+                check(not panel_windows() - before or instant, f"instant={int(instant)}: label stayed")
+
+
+def move_off_by_default(check):
+    move_setup(pager.STOCK)
+    with Windows(0, "mover") as mover:
+        set_names(named((0, "Media")))
+        ctrl_drag(STANDARD.cell(0), STANDARD.cell(5))
+        check(mover.where() == [0], f"moved although off: {mover.where()}")
+        check(current_names() == named((0, "Media")), f"names {current_names()}")
+
+
+def moved_name_survives_restart(check):
+    move_setup()
+    set_names(named())
+    open_box(0)
+    pager.type_name("Money")
+    key("Return")
+    check(wait_for(lambda: current_names() == named((0, "Money")), 3), f"names {current_names()}")
+    ctrl_drag(STANDARD.cell(0), STANDARD.cell(6))
+    check(wait_for(lambda: current_names() == named((6, "Money")), 5), f"after moving {current_names()}")
+    set_names(named())      # as after a new X session
+    session("xfce4-panel", "-r")
+    check(wait_for(lambda: current_names() == named((6, "Money")), 20), f"after restart {current_names()}")
+    time.sleep(2)
+
+
 def cases():
     yield "buttons click every button", buttons_case(click_every_button)
     yield "buttons click the current button", buttons_case(click_the_current_button)
@@ -263,6 +467,15 @@ def cases():
     yield "miniature names of removed workspaces are kept", names_of_removed_workspaces_are_kept
     yield "miniature restart with box and popup open", restart_with_box_and_popup_open
     yield "miniature workspace settings button", workspace_settings_button
+    yield "move windows and name", move_everything
+    yield "move between rows and back", move_between_rows_and_back
+    yield "move refused onto a workspace with windows", move_refused_when_occupied
+    yield "move refused onto a named workspace", move_refused_when_named
+    yield "move cancelled by letting go elsewhere", move_cancelled
+    yield "move leaves windows on all workspaces", windows_on_all_workspaces_stay
+    yield "move label while dragging", move_label
+    yield "move off by default", move_off_by_default
+    yield "move keeps the saved name across a restart", moved_name_survives_restart
 
 
 if __name__ == "__main__":

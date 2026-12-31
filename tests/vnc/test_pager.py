@@ -38,11 +38,14 @@ NET_WM_NAME = d.intern_atom("_NET_WM_NAME")
 WIDGETS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "widgets.py")
 
 # the switcher's additions: what it does out of the box, and with all of them used
-STOCK = {"rename-gesture": 0, "instant-names": False, "window-dragging": True, "unnamed-popup": 0}
-ENABLED = {"rename-gesture": 1, "instant-names": True, "window-dragging": False, "unnamed-popup": 0}
+STOCK = {"rename-gesture": 0, "instant-names": False, "window-dragging": True, "unnamed-popup": 0,
+         "move-workspaces": False}
+ENABLED = {"rename-gesture": 1, "instant-names": True, "window-dragging": False, "unnamed-popup": 0,
+           "move-workspaces": True}
 RENAME = "Rename a workspace with"
 INSTANT = "Show the name as soon as the pointer is over it"
 DRAGGING = "Drag windows within the switcher"
+MOVING = "Ctrl+drag a workspace to move it to an empty one"
 UNNAMED = "For unnamed workspaces show"
 
 
@@ -487,6 +490,11 @@ def test_properties_dialog():
 
         choose(UNNAMED, "Down")
         assert wait_for(lambda: option("unnamed-popup") == 1, 3), option("unnamed-popup")
+        assert not shown[MOVING]["checked"], shown
+        press(MOVING)
+        assert wait_for(lambda: option("move-workspaces") is True, 3), option("move-workspaces")
+        press(MOVING)
+        assert wait_for(lambda: option("move-workspaces") is False, 3), option("move-workspaces")
         shot("51-dialog-changed")
 
         press("Close")
@@ -520,7 +528,7 @@ def test_buttons_view_settings():
         assert wait_for(widgets, 10, 0.5), "properties dialog did not open"
         shown = widgets()
         shot("52-dialog-buttons-view")
-        for label in (RENAME, INSTANT, DRAGGING):
+        for label in (RENAME, INSTANT, DRAGGING, MOVING):
             assert label not in shown or not shown[label]["showing"], f"{label!r} shown in buttons view"
         # the choice for unnamed workspaces applies to button labels as well
         assert shown[UNNAMED]["showing"] and shown[UNNAMED]["sensitive"], shown[UNNAMED]

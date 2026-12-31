@@ -86,7 +86,7 @@ start() {
 session_panel_pid() {
     local p penv
     for p in $(pgrep -u "$(id -u)" -x xfce4-panel); do
-        penv=$(tr '\0' '\n' < "/proc/$p/environ" 2>/dev/null) || continue
+        penv=$(tr '\0' '\n' 2>/dev/null < "/proc/$p/environ") || continue
         if grep -qx "HOME=$TEST_HOME" <<< "$penv" && grep -qx "DISPLAY=:$DISPLAY_NUM" <<< "$penv"; then
             echo "$p"
             return

@@ -314,6 +314,32 @@
               </packing>
             </child>
             <child>
+              <object class="GtkLabel" id="move-workspaces-label">
+                <property name="mnemonic-widget">move-workspaces</property>
+                <property name="visible">True</property>
+                <property name="can-focus">False</property>
+                <property name="margin-left">12</property>
+                <property name="label" translatable="yes">Ctrl+drag a workspace to move it to an empty one</property>
+                <property name="xalign">0</property>
+              </object>
+              <packing>
+                <property name="left-attach">0</property>
+                <property name="top-attach">8</property>
+              </packing>
+            </child>
+            <child>
+              <object class="GtkSwitch" id="move-workspaces">
+                <property name="visible">True</property>
+                <property name="can-focus">True</property>
+                <property name="halign">end</property>
+                <property name="valign">center</property>
+              </object>
+              <packing>
+                <property name="left-attach">1</property>
+                <property name="top-attach">8</property>
+              </packing>
+            </child>
+            <child>
               <object class="GtkLabel" id="unnamed-popup-label">
                 <property name="mnemonic-widget">unnamed-popup</property>
                 <property name="visible">True</property>
@@ -324,7 +350,7 @@
               </object>
               <packing>
                 <property name="left-attach">0</property>
-                <property name="top-attach">8</property>
+                <property name="top-attach">9</property>
               </packing>
             </child>
             <child>
@@ -341,7 +367,7 @@
               </object>
               <packing>
                 <property name="left-attach">1</property>
-                <property name="top-attach">8</property>
+                <property name="top-attach">9</property>
               </packing>
             </child>
             <child>
