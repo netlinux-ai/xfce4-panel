@@ -125,10 +125,10 @@ XDG_DATA_DIRS="$P/share:/usr/share" XDG_CONFIG_DIRS="$P/etc/xdg:/etc/xdg" \
 
 ## Versions and releasing
 
-A NetLinux version looks like `4.20.7-857netlinux1~resolute1-1`:
+A NetLinux version looks like `4.20.7-858netlinux1~resolute1-1`:
 
 - `4.20.7`: the upstream release it is based on;
-- `857`: the NetLinux build number, increased for every release;
+- `858`: the NetLinux build number, increased for every release;
 - `netlinux1~resolute1-1`: the variant and target suite.
 
 The build number is what keeps the package above Ubuntu's `4.20.7-1`.

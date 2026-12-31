@@ -1,3 +1,11 @@
+xfce4-panel (4.20.7-858netlinux1~resolute1-1) resolute; urgency=medium
+
+  * Workspace switcher: optionally move a workspace's windows and name to
+    an empty, unnamed workspace by Ctrl+dragging it (off by default).
+  * Add build and testing documentation for the NetLinux variant.
+
+ -- Graham Sutherland <graham@netlinux.co.uk>  Thu, 31 Dec 2026 11:24:25 +0000
+
 xfce4-panel (4.20.7-857netlinux1~resolute1-1) resolute; urgency=medium
 
   * pager: apply the "For unnamed workspaces show" setting to the buttons

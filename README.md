@@ -89,7 +89,7 @@ GTK CSS no longer has any effect.
 - Small changes to remove deprecated calls and compiler warnings.
 - GUI tests that run without a physical display ([docs/TESTING.md](docs/TESTING.md)),
   and the helper scripts `vnc-panel.sh` and `xephyr-panel.sh`.
-- Version numbers look like `4.20.7-857netlinux1~resolute1-1`, which sorts
+- Version numbers look like `4.20.7-858netlinux1~resolute1-1`, which sorts
   above Ubuntu's `4.20.7-1`. A later upstream release (4.20.8 and up) from
   Ubuntu would sort above it and replace this build on upgrade.
 
