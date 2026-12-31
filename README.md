@@ -45,16 +45,8 @@ xfce4-panel -r
 The `stable` (Debian 12) suite of the same repository still carries the older
 4.18.6 build, which does not have the switcher features described here.
 
-### From a local build
-
-Build the packages (see [below](#build-from-source)), then:
-
-```sh
-sudo apt install ./xfce4-panel_*.deb ./libxfce4panel-2.0-4_*.deb
-xfce4-panel -r
-```
-
-Install both together: they must be the same version.
+To build it yourself and install with Ninja instead, see
+[Build from source](#build-from-source).
 
 ## What differs from upstream
 
