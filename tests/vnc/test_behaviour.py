@@ -346,7 +346,8 @@ def move_everything(check):
             check(current_workspace() == 2, f"{tag} current workspace became {current_workspace()}")
             check(windows.stacking() == before, f"{tag} stacking {windows.stacking()}, was {before}")
             check("_NET_WM_STATE_HIDDEN" in windows.state("middle"), f"{tag} minimised window restored")
-            saved = xfconf("-p", "/plugins/plugin-1/workspace-names").split("\n")
+            # after a two-line heading; trailing empty entries are not printed
+            saved = xfconf("-p", "/plugins/plugin-1/workspace-names").split("\n")[2:]
             check(saved[5:6] == ["Media"] and saved[0] == "", f"{tag} saved names {saved}")
             switch_to(5)
             shot(f"move-dragging-{int(dragging)}")
@@ -399,7 +400,7 @@ def move_cancelled(check):
 def windows_on_all_workspaces_stay(check):
     move_setup()
     with Windows(0, "mover", "sticky") as windows:
-        pager.run("wmctrl", "-i", "-r", hex(windows.ids["sticky"]), "-t", "-1")
+        pager.run("wmctrl", "-i", "-r", hex(windows.ids["sticky"]), "-b", "add,sticky")
         assert wait_for(lambda: windows.on("sticky") == 0xFFFFFFFF, 5), "not on all workspaces"
         ctrl_drag(STANDARD.cell(0), STANDARD.cell(4))
         check(wait_for(lambda: windows.on("mover") == 4, 5), f"mover on {windows.on('mover')}")
