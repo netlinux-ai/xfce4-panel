@@ -63,7 +63,7 @@ renaming) and choose **Properties**.
 | Show the name as soon as the pointer is over it | off, on | A name label appears at once, also while you drag a window onto the switcher from the taskbar, instead of the delayed tooltip. |
 | Drag windows within the switcher | on, off | Turn off if you move windows by dragging them to the switcher from elsewhere and do not want to drag the little window outlines by accident. |
 | For unnamed workspaces show | Workspace and number, Number only, Nothing | What an unnamed workspace is called in the name label and on the buttons. |
-| Ctrl+drag a workspace to move it to an empty one | off, on | Hold Ctrl and drag one cell onto another: all its windows, minimised ones too, and its name move there. Refused if the destination has windows or a name. Windows shown on all workspaces stay. Release outside the switcher to cancel. |
+| Ctrl+drag a workspace to move it to an empty one | off, on | Hold Ctrl and drag one cell onto another: all its windows, minimised ones too, and its name move there. The pointer shows a closed hand while you drag, and "not allowed" over a destination that has windows or a name, which is refused. Windows shown on all workspaces stay. Release outside the switcher to cancel. |
 
 - "For unnamed workspaces show" applies to the **buttons view** too; in the
   miniature view it needs the instant name label. The other settings in this
