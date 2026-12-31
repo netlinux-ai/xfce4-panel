@@ -290,6 +290,14 @@ class Windows:
             pager.d.intern_atom("_NET_WM_STATE"), X.AnyPropertyType)
         return [pager.d.get_atom_name(atom) for atom in prop.value] if prop else []
 
+    def show_everywhere(self, name):
+        """Ask for all workspaces (wmctrl cannot do this with every window manager)."""
+        window = pager.d.create_resource_object("window", self.ids[name])
+        message = event.ClientMessage(window=window, client_type=pager.d.intern_atom("_NET_WM_DESKTOP"),
+                                      data=(32, [0xFFFFFFFF, 2, 0, 0, 0]))
+        pager.root.send_event(message, event_mask=X.SubstructureRedirectMask | X.SubstructureNotifyMask)
+        pager.d.sync()
+
     def minimise(self, name):
         window = pager.d.create_resource_object("window", self.ids[name])
         message = event.ClientMessage(window=window, client_type=pager.d.intern_atom("WM_CHANGE_STATE"),
@@ -400,7 +408,7 @@ def move_cancelled(check):
 def windows_on_all_workspaces_stay(check):
     move_setup()
     with Windows(0, "mover", "sticky") as windows:
-        pager.run("wmctrl", "-i", "-r", hex(windows.ids["sticky"]), "-b", "add,sticky")
+        windows.show_everywhere("sticky")
         assert wait_for(lambda: windows.on("sticky") == 0xFFFFFFFF, 5), "not on all workspaces"
         ctrl_drag(STANDARD.cell(0), STANDARD.cell(4))
         check(wait_for(lambda: windows.on("mover") == 4, 5), f"mover on {windows.on('mover')}")

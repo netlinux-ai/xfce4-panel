@@ -79,7 +79,7 @@ Each suite gets a new home directory, so no settings carry over between suites.
 
 ## What is tested
 
-117 tests and cases in all.
+116 tests and cases in all.
 
 ### `panel`: the panel itself (5)
 
@@ -142,7 +142,7 @@ and each gesture renames.
 - turning renaming off with the box open closes it;
 - turning the instant label off while it is showing removes it.
 
-### `behaviour`: the switcher in use (24)
+### `behaviour`: the switcher in use (23)
 
 | Case | Checks |
 |---|---|
@@ -180,11 +180,11 @@ This builds with `gcov` instrumentation and, after the suites, prints line and
 branch coverage of `plugins/pager/`. Annotated sources are written to
 `tests/vnc/artifacts/coverage/`: lines marked `#####` never ran.
 
-Measured on 2026-12-30 with all four suites under xfwm4:
+Measured on 2026-12-31 with all four suites under xfwm4:
 
 | File | Lines | Branches executed |
 |---|---|---|
-| `pager.c` (plugin, miniature view) | 94.5% of 785 | 92.3% of 546 |
+| `pager.c` (plugin, miniature view) | 95.1% of 874 | 92.9% of 618 |
 | `pager-buttons.c` (buttons view) | 74.8% of 337 | 73.9% of 207 |
 
 Notes on reading the figures:
