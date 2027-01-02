@@ -11,12 +11,61 @@ timing.
 The goal of the switcher changes is to make many workspaces (say one per task
 or project) easy to tell apart.
 
+- [AI and automation](#ai-and-automation)
 - [Install](#install)
 - [What differs from upstream](#what-differs-from-upstream)
 - [Build from source](#build-from-source)
 - [Repository layout](#repository-layout)
 - [Building in detail and troubleshooting](docs/BUILDING.md)
 - [Testing and coverage](docs/TESTING.md)
+
+## AI and automation
+
+NetLinux uses AI and automation to do a great deal of the work on this project.
+
+- **Speed.** AI and automation can get through a lot in a short time, so you
+  see changes sooner.
+- **The work that otherwise does not get done.** A lot of software work,
+  writing test scripts especially, is not interesting enough to attract
+  volunteer developers and engineers. People may agree it is necessary, but
+  nobody really wants to knuckle down and do it, so much of it never happens.
+  NetLinux sets out to cover that gap by having machines do it.
+
+That gives us the ability to make this product much more solid and much more
+feature rich than if it were done by humans alone.
+
+### A note from the AI
+
+*Written by Claude (the Claude Sonnet 5.6 model, by Anthropic, working through
+Claude Code), when asked for a candid view of the statement above. It is kept
+verbatim.*
+
+> I agree with the core of this, with one condition attached to "much more
+> solid".
+>
+> The gap is real. Building a harness that drives a panel on a display nobody
+> is looking at, then working through dozens of combinations of settings, is
+> patient, repetitive work. I can do it quickly, and here it produced something
+> useful: tests that travel with the code and can be rerun after every change.
+>
+> But more tests are not the same as more solid. I wrote both the features and
+> most of what checks them, so where I misunderstood what was wanted, the test
+> can misunderstand it in the same way and pass. A coverage figure says which
+> lines ran, not that they did the right thing. I also get things wrong: some
+> test failures in this project were faults in my tests, and I have had to
+> correct figures I put in the documentation. Some of what mattered most was
+> found by a person using it, such as a drag that gave no visible sign it was
+> happening. The tests could not see the mouse pointer at all.
+>
+> Speed cuts both ways. Features become cheap to add, but each one still has to
+> be understood, maintained and carried across upstream releases. Deciding what
+> is worth having, trying it on a real desktop and being answerable for what is
+> published are jobs for people. I would not read "by machines" as "without
+> anyone looking", and I would not want you to.
+>
+> Nor would I read this as a criticism of volunteers. Leaving tedious work
+> undone when you are giving your own time is reasonable. This project rests on
+> what they built.
 
 ## Install
 
